@@ -1,6 +1,6 @@
 /**
  * Tipos compartilhados do board "Minhas Visões" — widgets, filtros e as
- * visões salvas no Supabase (ver `lib/visoes-api.ts`, DEC-0084).
+ * visões salvas em `localStorage` (ver `lib/visoes-local.ts`, DEC-0088).
  */
 
 export type TipoWidget = 'kpi' | 'grafico' | 'tabela';

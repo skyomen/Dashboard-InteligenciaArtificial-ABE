@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, MessageCircle, Send, X } from 'lucide-react';
-import { responderPerguntaStub } from '@/lib/assistente-stub';
+import { responderPerguntaStub, type ContextoCarteira } from '@/lib/assistente-stub';
 
 interface Mensagem {
   id: string;
@@ -22,7 +22,7 @@ function idMensagem(): string {
  * sessão, nenhuma chamada de rede acontece. O badge "(demonstração)" deixa
  * isso visível na própria tela, para ninguém confundir com o pipeline real.
  */
-export function AssistenteFlutuante() {
+export function AssistenteFlutuante({ contextoCarteira }: { contextoCarteira?: ContextoCarteira }) {
   const [aberto, setAberto] = useState(false);
   const [mensagens, setMensagens] = useState<Mensagem[]>([]);
   const [pergunta, setPergunta] = useState('');
@@ -48,7 +48,7 @@ export function AssistenteFlutuante() {
     setPergunta('');
     setEnviando(true);
 
-    const resposta = await responderPerguntaStub(texto);
+    const resposta = await responderPerguntaStub(texto, contextoCarteira);
 
     setMensagens((atual) => [...atual, { id: idMensagem(), autor: 'assistente', texto: resposta }]);
     setEnviando(false);

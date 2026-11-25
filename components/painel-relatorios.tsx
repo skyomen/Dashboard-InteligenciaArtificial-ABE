@@ -3,14 +3,14 @@
 import { useEffect, useState } from 'react';
 import type { Layout } from 'react-grid-layout/legacy';
 import { AssistenteFlutuante } from '@/components/assistente-flutuante';
+import { CarteiraRealPanel } from '@/components/carteira-real-panel';
 import { FiltrosBar } from '@/components/board/filtros-bar';
 import { MinhasVisoes } from '@/components/board/minhas-visoes';
 import { QuadroWidgets } from '@/components/board/quadro-widgets';
-import { CredorAtivoBadge } from '@/components/credor-ativo-badge';
+import type { ContextoCarteira } from '@/lib/assistente-stub';
 import { TAMANHO_PADRAO, encontrarPosicaoLivre } from '@/lib/grid-helpers';
-import type { CredorAtual } from '@/lib/server/credor-atual';
 import { FILTROS_INICIAIS, type Filtros, type TipoWidget, type Visao, type Widget } from '@/lib/tipos-board';
-import { excluirVisao, listarVisoes, salvarVisao } from '@/lib/visoes-api';
+import { excluirVisao, listarVisoes, salvarVisao } from '@/lib/visoes-local';
 
 const ROTULO_POR_TIPO: Record<TipoWidget, string> = {
   kpi: 'Indicador',
@@ -24,24 +24,14 @@ const WIDGETS_INICIAIS: Widget[] = [
   { id: 'exemplo-tabela', tipo: 'tabela', titulo: 'Tabela 1', x: 0, y: 2, w: 4, h: 3 },
 ];
 
-export function PainelRelatorios({ credorAtual }: { credorAtual: CredorAtual }) {
+export function PainelRelatorios() {
   const [filtros, setFiltros] = useState<Filtros>(FILTROS_INICIAIS);
   const [widgets, setWidgets] = useState<Widget[]>(WIDGETS_INICIAIS);
   const [visoes, setVisoes] = useState<Visao[]>([]);
+  const [contextoCarteira, setContextoCarteira] = useState<ContextoCarteira | undefined>(undefined);
 
   useEffect(() => {
-    let cancelado = false;
-    listarVisoes()
-      .then((lista) => {
-        if (!cancelado) setVisoes(lista);
-      })
-      .catch(() => {
-        // Falha ao carregar: o board segue funcionando sem "Minhas Visões"
-        // pré-carregadas — salvar/listar de novo tenta outra vez.
-      });
-    return () => {
-      cancelado = true;
-    };
+    setVisoes(listarVisoes());
   }, []);
 
   function atualizarFiltros(patch: Partial<Filtros>) {
@@ -80,22 +70,18 @@ export function PainelRelatorios({ credorAtual }: { credorAtual: CredorAtual }) 
     setWidgets((atual) => atual.filter((widget) => widget.id !== id));
   }
 
-  async function salvarVisaoAtual() {
+  function salvarVisaoAtual() {
     const nome = window.prompt('Nome da visão:');
     if (!nome || !nome.trim()) return;
 
-    try {
-      await salvarVisao({
-        id: crypto.randomUUID(),
-        nome: nome.trim(),
-        widgets,
-        filtros,
-        atualizadoEm: new Date().toISOString(),
-      });
-      setVisoes(await listarVisoes());
-    } catch {
-      window.alert('Não foi possível salvar a visão agora. Tente novamente.');
-    }
+    salvarVisao({
+      id: crypto.randomUUID(),
+      nome: nome.trim(),
+      widgets,
+      filtros,
+      atualizadoEm: new Date().toISOString(),
+    });
+    setVisoes(listarVisoes());
   }
 
   function carregarVisao(visao: Visao) {
@@ -103,17 +89,13 @@ export function PainelRelatorios({ credorAtual }: { credorAtual: CredorAtual }) 
     setFiltros(visao.filtros);
   }
 
-  async function excluirVisaoAtual(id: string) {
+  function excluirVisaoAtual(id: string) {
     const visao = visoes.find((v) => v.id === id);
     const confirmou = window.confirm(`Excluir a visão "${visao?.nome ?? ''}"? Esta ação não pode ser desfeita.`);
     if (!confirmou) return;
 
-    try {
-      await excluirVisao(id);
-      setVisoes(await listarVisoes());
-    } catch {
-      window.alert('Não foi possível excluir a visão agora. Tente novamente.');
-    }
+    excluirVisao(id);
+    setVisoes(listarVisoes());
   }
 
   return (
@@ -125,10 +107,11 @@ export function PainelRelatorios({ credorAtual }: { credorAtual: CredorAtual }) 
             Monte seu próprio quadro de indicadores — arraste, redimensione e salve suas visões.
           </p>
         </div>
-        <CredorAtivoBadge credor={credorAtual} />
       </header>
 
       <FiltrosBar filtros={filtros} onChange={atualizarFiltros} />
+
+      <CarteiraRealPanel onCarregado={setContextoCarteira} />
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
         <QuadroWidgets
@@ -146,7 +129,7 @@ export function PainelRelatorios({ credorAtual }: { credorAtual: CredorAtual }) 
         />
       </div>
 
-      <AssistenteFlutuante />
+      <AssistenteFlutuante contextoCarteira={contextoCarteira} />
     </div>
   );
 }

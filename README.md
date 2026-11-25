@@ -2,24 +2,32 @@
 
 Página de relatórios do Grupo ABE, extraída do portal `Painel-Gerencial-GrupoABE` como
 projeto standalone (fora do monorepo pnpm/turborepo). Ver `DEC-0082` na cápsula
-`grupo-abe` para o contexto da decisão, e `DEC-0084` para a autenticação e o escopo
-por credor restaurados.
+`grupo-abe` para o contexto da decisão, e `DEC-0088` para a saída do Supabase (login e
+persistência) e a conexão direta com os bancos legados ABEWEB/Delphi.
+
+Sem login nesta página por enquanto (DEC-0088 reverte a DEC-0086) — "Minhas Visões"
+persiste em `localStorage` do próprio navegador (`lib/visoes-local.ts`).
 
 ## Rodando localmente
 
 ```
 pnpm install
-cp .env.example .env.local   # preencha com as credenciais Supabase do portal
+cp .env.example .env.local   # preencha com as credenciais necessárias
 pnpm dev
 ```
 
 ## Antes de rodar com dados reais
 
-1. Preencha `.env.local` com as credenciais do **mesmo** projeto Supabase do portal
-   `Painel-Gerencial-GrupoABE` (mesma instância, não um projeto novo — ver `DEC-0082`).
-2. Rode a migration `supabase/migrations/0001_relatorios_visoes.sql` no SQL Editor do
-   Supabase (ou via CLI) — ela ainda não foi aplicada, esta sessão não teve acesso ao
-   banco real.
-3. Garanta que seu usuário existe em `usuarios` (com `ativo = true`) e tem um `credor`
-   associado em `credores` no mesmo `tenant_id` — sem isso o login funciona, mas o
-   painel mostra a tela de "credor não encontrado" (`lib/server/credor-atual.ts`).
+O botão "Carregar dados do cliente" (carregamento manual, nunca automático — ver
+ADR-0005 do portal sobre o risco de consultar o Delphi em tempo real) busca a carteira
+do cliente de teste fixo LUPO (código `8427`) direto nos bancos legados, via a consulta
+"749" (`sql/749-ABEDELPHI.sql` / `sql/749-ABEWEB.sql`).
+
+1. Preencha `.env.local` com `ABEWEB_DB_*` e `ABEDELPHI_DB_*` — **as mesmas credenciais
+   que o portal `Painel-Gerencial-GrupoABE` já usa para o sync legado** (ver
+   `scripts/lib/legado-cliente.mjs` naquele repo). Peça a quem administra o Grupo ABE.
+2. Sem essas variáveis preenchidas, o botão continua aparecendo, mas o clique devolve um
+   erro claro na tela (HTTP 503) em vez de travar a página ou derrubar o servidor.
+3. Esta é uma integração de teste: o código do cliente (`8427`) está hardcoded em
+   `app/api/carteira/route.ts` por pedido explícito do usuário — a forma definitiva de
+   escolher o cliente é um item futuro, fora do escopo da DEC-0088.
