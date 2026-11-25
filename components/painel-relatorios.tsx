@@ -6,9 +6,11 @@ import { AssistenteFlutuante } from '@/components/assistente-flutuante';
 import { FiltrosBar } from '@/components/board/filtros-bar';
 import { MinhasVisoes } from '@/components/board/minhas-visoes';
 import { QuadroWidgets } from '@/components/board/quadro-widgets';
+import { CredorAtivoBadge } from '@/components/credor-ativo-badge';
 import { TAMANHO_PADRAO, encontrarPosicaoLivre } from '@/lib/grid-helpers';
+import type { CredorAtual } from '@/lib/server/credor-atual';
 import { FILTROS_INICIAIS, type Filtros, type TipoWidget, type Visao, type Widget } from '@/lib/tipos-board';
-import { excluirVisao, listarVisoes, salvarVisao } from '@/lib/visoes-local';
+import { excluirVisao, listarVisoes, salvarVisao } from '@/lib/visoes-api';
 
 const ROTULO_POR_TIPO: Record<TipoWidget, string> = {
   kpi: 'Indicador',
@@ -22,13 +24,24 @@ const WIDGETS_INICIAIS: Widget[] = [
   { id: 'exemplo-tabela', tipo: 'tabela', titulo: 'Tabela 1', x: 0, y: 2, w: 4, h: 3 },
 ];
 
-export function PainelRelatorios() {
+export function PainelRelatorios({ credorAtual }: { credorAtual: CredorAtual }) {
   const [filtros, setFiltros] = useState<Filtros>(FILTROS_INICIAIS);
   const [widgets, setWidgets] = useState<Widget[]>(WIDGETS_INICIAIS);
   const [visoes, setVisoes] = useState<Visao[]>([]);
 
   useEffect(() => {
-    setVisoes(listarVisoes());
+    let cancelado = false;
+    listarVisoes()
+      .then((lista) => {
+        if (!cancelado) setVisoes(lista);
+      })
+      .catch(() => {
+        // Falha ao carregar: o board segue funcionando sem "Minhas Visões"
+        // pré-carregadas — salvar/listar de novo tenta outra vez.
+      });
+    return () => {
+      cancelado = true;
+    };
   }, []);
 
   function atualizarFiltros(patch: Partial<Filtros>) {
@@ -67,18 +80,22 @@ export function PainelRelatorios() {
     setWidgets((atual) => atual.filter((widget) => widget.id !== id));
   }
 
-  function salvarVisaoAtual() {
+  async function salvarVisaoAtual() {
     const nome = window.prompt('Nome da visão:');
     if (!nome || !nome.trim()) return;
 
-    salvarVisao({
-      id: crypto.randomUUID(),
-      nome: nome.trim(),
-      widgets,
-      filtros,
-      atualizadoEm: new Date().toISOString(),
-    });
-    setVisoes(listarVisoes());
+    try {
+      await salvarVisao({
+        id: crypto.randomUUID(),
+        nome: nome.trim(),
+        widgets,
+        filtros,
+        atualizadoEm: new Date().toISOString(),
+      });
+      setVisoes(await listarVisoes());
+    } catch {
+      window.alert('Não foi possível salvar a visão agora. Tente novamente.');
+    }
   }
 
   function carregarVisao(visao: Visao) {
@@ -86,22 +103,29 @@ export function PainelRelatorios() {
     setFiltros(visao.filtros);
   }
 
-  function excluirVisaoAtual(id: string) {
+  async function excluirVisaoAtual(id: string) {
     const visao = visoes.find((v) => v.id === id);
     const confirmou = window.confirm(`Excluir a visão "${visao?.nome ?? ''}"? Esta ação não pode ser desfeita.`);
     if (!confirmou) return;
 
-    excluirVisao(id);
-    setVisoes(listarVisoes());
+    try {
+      await excluirVisao(id);
+      setVisoes(await listarVisoes());
+    } catch {
+      window.alert('Não foi possível excluir a visão agora. Tente novamente.');
+    }
   }
 
   return (
     <div className="flex h-dvh flex-col gap-4 overflow-hidden bg-background p-4 sm:p-6">
-      <header className="flex-none">
-        <h1 className="font-display text-xl font-semibold text-primary sm:text-2xl">Relatórios ABE</h1>
-        <p className="text-sm text-muted-foreground">
-          Monte seu próprio quadro de indicadores — arraste, redimensione e salve suas visões.
-        </p>
+      <header className="flex flex-none flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="font-display text-xl font-semibold text-primary sm:text-2xl">Relatórios ABE</h1>
+          <p className="text-sm text-muted-foreground">
+            Monte seu próprio quadro de indicadores — arraste, redimensione e salve suas visões.
+          </p>
+        </div>
+        <CredorAtivoBadge credor={credorAtual} />
       </header>
 
       <FiltrosBar filtros={filtros} onChange={atualizarFiltros} />
