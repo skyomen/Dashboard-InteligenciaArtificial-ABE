@@ -1,0 +1,414 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /*
+   * Paleta institucional do Grupo ABE (das logos):
+   *   #153981 azul institucional · #213359 navy · #4A4E69 grafite
+   *   #BD9941 dourado · #D1B075 dourado claro
+   * Tom executivo, sóbrio e profissional — azul como cor principal e dourado
+   * como acento discreto. Neutros levemente azulados (pastel) para suavizar.
+   */
+  :root {
+    color-scheme: light;
+
+    --background: 216 33% 97%;
+    --foreground: 221 45% 15%;
+
+    --surface: 218 28% 95%;
+    --card: 0 0% 100%;
+    --card-foreground: 221 45% 15%;
+
+    --muted: 218 24% 93%;
+    --muted-foreground: 224 14% 42%;
+
+    --border: 218 22% 88%;
+    --input: 218 22% 85%;
+    --ring: 220 65% 38%;
+
+    --primary: 220 71% 30%; /* #153981 */
+    --primary-foreground: 0 0% 100%;
+    --primary-deep: 221 46% 22%; /* #213359 — para gradientes */
+
+    --accent: 41 50% 47%; /* #BD9941 dourado */
+    --accent-foreground: 221 46% 16%;
+    --gold-soft: 38 50% 64%; /* #D1B075 dourado claro */
+
+    --success: 162 36% 36%;
+    --warning: 38 54% 46%;
+    --danger: 0 56% 48%;
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    --background: 222 44% 8%;
+    --foreground: 216 28% 90%;
+
+    --surface: 221 40% 11%;
+    --card: 221 38% 12%;
+    --card-foreground: 216 28% 90%;
+
+    --muted: 221 28% 18%;
+    --muted-foreground: 220 15% 62%;
+
+    --border: 221 26% 22%;
+    --input: 221 26% 24%;
+    --ring: 217 60% 60%;
+
+    --primary: 217 62% 60%;
+    --primary-foreground: 222 44% 10%;
+    --primary-deep: 221 45% 18%;
+
+    --accent: 41 52% 58%;
+    --accent-foreground: 222 44% 10%;
+    --gold-soft: 38 50% 66%;
+
+    --success: 162 40% 48%;
+    --warning: 41 54% 58%;
+    --danger: 0 60% 64%;
+  }
+
+  * {
+    border-color: hsl(var(--border));
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: var(--font-sans), system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    transition:
+      background-color 0.4s ease,
+      color 0.4s ease;
+  }
+
+  /* Login: sem fundo do tema — só a foto */
+  html[data-login],
+  html[data-login] body {
+    background: transparent !important;
+    color-scheme: dark;
+  }
+
+  /* Cores fixas do formulário — não dependem de .dark (Firefox vs Chrome) */
+  .glass-login__content {
+    --login-title: hsl(0 0% 100%);
+    --login-body: hsl(0 0% 100% / 0.72);
+    --login-label: hsl(0 0% 100% / 0.9);
+    --login-input: hsl(0 0% 98%);
+    --login-placeholder: hsl(0 0% 100% / 0.42);
+    --login-icon: hsl(0 0% 100% / 0.55);
+    --login-icon-active: hsl(217 75% 78%);
+    --login-link: hsl(217 75% 78%);
+    --login-btn: hsl(220 71% 32%);
+    --login-btn-hover: hsl(220 71% 38%);
+    --login-btn-text: hsl(0 0% 100%);
+    --login-footnote: hsl(0 0% 100% / 0.52);
+  }
+
+  .glass-login__content .login-glass-title {
+    color: var(--login-title);
+  }
+
+  .glass-login__content .login-glass-subtitle {
+    color: var(--login-body);
+  }
+
+  .glass-login__content .login-glass-footnote {
+    color: var(--login-footnote);
+  }
+
+  .glass-login__content .login-glass-label {
+    color: var(--login-label);
+  }
+
+  .glass-login__content .login-glass-link {
+    color: var(--login-link);
+  }
+
+  .glass-login__content .login-glass-input {
+    color: var(--login-input);
+    caret-color: var(--login-input);
+  }
+
+  .glass-login__content .login-glass-input::placeholder {
+    color: var(--login-placeholder);
+    opacity: 1;
+  }
+
+  .glass-login__content .login-glass-input:-webkit-autofill,
+  .glass-login__content .login-glass-input:autofill {
+    -webkit-text-fill-color: var(--login-input);
+    caret-color: var(--login-input);
+    box-shadow: 0 0 0 1000px hsl(0 0% 0% / 0.25) inset;
+    transition: background-color 99999s ease-out;
+  }
+
+  .glass-login__content .login-glass-icon {
+    color: var(--login-icon);
+  }
+
+  .glass-login__content .group:focus-within .login-glass-icon {
+    color: var(--login-icon-active);
+  }
+
+  .glass-login__content .login-glass-eye {
+    color: var(--login-icon);
+  }
+
+  .glass-login__content .login-glass-eye:hover {
+    color: var(--login-title);
+    background-color: hsl(0 0% 100% / 0.1);
+  }
+
+  .glass-login__content .login-glass-submit {
+    background-color: var(--login-btn);
+    color: var(--login-btn-text);
+  }
+
+  .glass-login__content .login-glass-submit:hover:not(:disabled) {
+    background-color: var(--login-btn-hover);
+  }
+
+  ::selection {
+    background-color: hsl(var(--primary) / 0.22);
+  }
+
+  /* Scrollbar discreta e moderna */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--muted-foreground) / 0.3);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--muted-foreground) / 0.5);
+    background-clip: content-box;
+  }
+}
+
+@layer components {
+  /* Fundo institucional (azul → navy) para áreas de destaque. Sóbrio. */
+  .bg-brand {
+    background-image: linear-gradient(135deg, hsl(var(--primary)), hsl(var(--primary-deep)));
+  }
+
+  /* Acento dourado discreto para detalhes pontuais. */
+  .text-gold {
+    color: hsl(var(--accent));
+  }
+
+  /* Texto com gradiente da marca (azul → dourado), uso pontual em destaques. */
+  .text-gradient {
+    background-image: linear-gradient(120deg, hsl(var(--primary)), hsl(var(--accent)));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* Login — vinheta contínua (esquerda → transparente antes do centro) */
+  .login-scrim {
+    background: linear-gradient(
+      90deg,
+      hsl(0 0% 0% / 0.34) 0%,
+      hsl(0 0% 0% / 0.2) 22%,
+      hsl(0 0% 0% / 0.08) 38%,
+      transparent 48%
+    );
+  }
+
+  /* Botões flutuantes do login (Voltar, tema) — cross-browser */
+  .login-chrome-btn {
+    background-color: hsl(0 0% 0% / 0.35);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: hsl(0 0% 100% / 0.92);
+  }
+
+  .login-chrome-btn:hover {
+    background-color: hsl(0 0% 0% / 0.48);
+    color: hsl(0 0% 100%);
+  }
+
+  /* Apple Liquid Glass — login (camadas DOM, compatível Firefox/Safari/Chrome) */
+  .glass-login {
+    position: relative;
+    overflow: hidden;
+    background: transparent;
+  }
+
+  .glass-login__blur,
+  .glass-login__edge {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  .glass-login__blur {
+    z-index: 0;
+    background-color: hsl(0 0% 100% / 0.07);
+    backdrop-filter: blur(40px) saturate(180%);
+    -webkit-backdrop-filter: blur(40px) saturate(180%);
+  }
+
+  .dark .glass-login__blur {
+    background-color: hsl(0 0% 100% / 0.05);
+  }
+
+  .glass-login__edge {
+    z-index: 1;
+    border: 1px solid hsl(0 0% 100% / 0.16);
+    box-shadow:
+      inset 0 1px 0 hsl(0 0% 100% / 0.26),
+      inset 1px 0 0 hsl(0 0% 100% / 0.08),
+      inset 0 -1px 0 hsl(0 0% 0% / 0.1),
+      0 16px 48px hsl(0 0% 0% / 0.16);
+  }
+
+  .dark .glass-login__edge {
+    border-color: hsl(0 0% 100% / 0.12);
+    box-shadow:
+      inset 0 1px 0 hsl(0 0% 100% / 0.18),
+      inset 0 -1px 0 hsl(0 0% 0% / 0.18),
+      0 16px 48px hsl(0 0% 0% / 0.22);
+  }
+
+  .glass-login__content {
+    position: relative;
+    z-index: 2;
+  }
+
+  /* Fallback quando backdrop-filter não está disponível */
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass-login__blur {
+      background-color: hsl(0 0% 0% / 0.42);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+
+    .login-chrome-btn {
+      background-color: hsl(0 0% 0% / 0.55);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+  }
+
+  /* Efeito vidro (glassmorphism) */
+  .glass {
+    background-color: hsl(var(--card) / 0.7);
+    backdrop-filter: blur(16px) saturate(160%);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    border: 1px solid hsl(var(--border) / 0.6);
+  }
+
+  /* Borda com brilho em gradiente (hover) */
+  .ring-gradient {
+    position: relative;
+    isolation: isolate;
+  }
+  .ring-gradient::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(
+      130deg,
+      hsl(var(--primary) / 0.6),
+      transparent 40%,
+      transparent 60%,
+      hsl(var(--accent) / 0.6)
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+    z-index: -1;
+  }
+  .ring-gradient:hover::before {
+    opacity: 1;
+  }
+
+  /* Brilho que segue no hover de cards */
+  .lift {
+    transition:
+      transform 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .lift:hover {
+    transform: translateY(-4px);
+  }
+
+  /* Efeito de brilho deslizante (shimmer) em botões/cards */
+  .sheen {
+    position: relative;
+    overflow: hidden;
+  }
+  .sheen::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, hsl(0 0% 100% / 0.18), transparent);
+  }
+  .sheen:hover::after {
+    animation: shimmer 0.9s ease;
+  }
+}
+
+/* Ponteiro customizado com logos da marca */
+html.brand-custom-cursor,
+html.brand-custom-cursor * {
+  cursor: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Séries dos gráficos da diretoria.
+ *
+ * Paleta CATEGÓRICA (identidade: enviado vs recebido), não a paleta de status —
+ * `success` e `warning` são reservadas para estado e não viram "série 2".
+ *
+ * Os passos do modo escuro são ESCOLHIDOS para a superfície escura, não um
+ * clareamento automático dos do claro. Ambos os conjuntos foram validados
+ * contra a superfície do card: separação sob daltonismo ΔE 24,7 (claro) e
+ * 26,8 (escuro), com alvo ≥ 8; contraste ≥ 3:1 nos dois.
+ * ------------------------------------------------------------------------- */
+.viz-diretoria {
+  --serie-enviado: #2a78d6;
+  --serie-recebido: #eb6834;
+}
+
+.dark .viz-diretoria {
+  --serie-enviado: #3987e5;
+  --serie-recebido: #d95926;
+}
