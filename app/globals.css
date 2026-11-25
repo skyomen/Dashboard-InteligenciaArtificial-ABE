@@ -412,3 +412,37 @@ html.brand-custom-cursor * {
   --serie-enviado: #3987e5;
   --serie-recebido: #d95926;
 }
+
+/* ---------------------------------------------------------------------------
+ * react-grid-layout (board "Minhas Visões", app/page.tsx via
+ * components/board/quadro-widgets.tsx) — a lib (v2, via react-grid-layout/
+ * legacy) não empacota mais um CSS próprio (rewrite TS sem react-resizable).
+ * O posicionamento em si (left/top/transform/width/height) é inline, só os
+ * dois estados abaixo (placeholder ao arrastar, destaque durante o arrasto)
+ * precisam de regra explícita aqui — a alça de redimensionar é renderizada
+ * por nós (ver `alcaRedimensionar` no componente) e já estilizada via
+ * classes utilitárias, não depende de nada daqui.
+ * ------------------------------------------------------------------------- */
+.react-grid-layout {
+  position: relative;
+}
+
+.react-grid-item.react-grid-placeholder {
+  background-color: hsl(var(--primary) / 0.12);
+  border: 2px dashed hsl(var(--primary) / 0.5);
+  border-radius: 1rem;
+  transition-duration: 100ms;
+  z-index: 2;
+  user-select: none;
+}
+
+.react-grid-item.react-draggable-dragging {
+  z-index: 40;
+  box-shadow:
+    0 8px 24px hsl(220 43% 11% / 0.16),
+    0 2px 6px hsl(220 43% 11% / 0.12);
+}
+
+.react-grid-item.resizing {
+  z-index: 40;
+}
