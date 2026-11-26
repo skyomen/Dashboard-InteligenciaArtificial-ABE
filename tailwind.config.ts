@@ -52,44 +52,6 @@ const config: Config = {
         glow: '0 0 0 1px hsl(var(--primary) / 0.18), 0 8px 40px -8px hsl(var(--primary) / 0.45)',
         'inner-top': 'inset 0 1px 0 0 hsl(0 0% 100% / 0.08)',
       },
-      backgroundImage: {
-        'grid-light':
-          'linear-gradient(to right, hsl(220 20% 50% / 0.07) 1px, transparent 1px), linear-gradient(to bottom, hsl(220 20% 50% / 0.07) 1px, transparent 1px)',
-        'radial-fade':
-          'radial-gradient(ellipse 80% 60% at 50% -10%, hsl(var(--primary) / 0.16), transparent 70%)',
-      },
-      keyframes: {
-        'fade-in-up': {
-          from: { opacity: '0', transform: 'translateY(16px)' },
-          to: { opacity: '1', transform: 'translateY(0)' },
-        },
-        'fade-in': {
-          from: { opacity: '0' },
-          to: { opacity: '1' },
-        },
-        float: {
-          '0%, 100%': { transform: 'translateY(0)' },
-          '50%': { transform: 'translateY(-10px)' },
-        },
-        shimmer: {
-          '100%': { transform: 'translateX(100%)' },
-        },
-        'pulse-ring': {
-          '0%': { transform: 'scale(0.9)', opacity: '0.7' },
-          '70%, 100%': { transform: 'scale(1.6)', opacity: '0' },
-        },
-        'gradient-pan': {
-          '0%, 100%': { backgroundPosition: '0% 50%' },
-          '50%': { backgroundPosition: '100% 50%' },
-        },
-      },
-      animation: {
-        'fade-in-up': 'fade-in-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) both',
-        'fade-in': 'fade-in 0.5s ease-out both',
-        float: 'float 6s ease-in-out infinite',
-        'pulse-ring': 'pulse-ring 2.5s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-        'gradient-pan': 'gradient-pan 8s ease infinite',
-      },
       transitionTimingFunction: {
         spring: 'cubic-bezier(0.22, 1, 0.36, 1)',
       },

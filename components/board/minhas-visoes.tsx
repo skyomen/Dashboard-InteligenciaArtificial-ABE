@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { Layers, Save, Trash2 } from 'lucide-react';
 import type { Visao } from '@/lib/tipos-board';
 
@@ -17,7 +18,7 @@ function formatarData(iso: string): string {
   }
 }
 
-export function MinhasVisoes({
+export const MinhasVisoes = memo(function MinhasVisoes({
   visoes,
   onSalvar,
   onCarregar,
@@ -83,4 +84,4 @@ export function MinhasVisoes({
       </ul>
     </section>
   );
-}
+});

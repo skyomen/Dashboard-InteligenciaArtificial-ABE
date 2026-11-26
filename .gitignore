@@ -24,6 +24,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# rascunho de verificação (scripts/evidência temporários)
+.claude/tmp/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

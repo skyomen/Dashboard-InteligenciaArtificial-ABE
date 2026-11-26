@@ -1,0 +1,118 @@
+/**
+ * Única fonte de cálculo monetário da carteira do cliente (DEC-0088). Soma e
+ * agrupamento de "Valor Saldo Devedor"/"Valor Pago"/"Posição" vivem só aqui —
+ * nenhum componente deve somar/parsear valor da carteira por conta própria.
+ */
+
+/** Linha crua devolvida por `buscarCarteiraDelphi`/`buscarCarteiraAbeWeb` (ver lib/server/carteira-cliente.ts). */
+export type LinhaCarteira = Record<string, unknown>;
+
+/** Shape devolvido por `POST /api/carteira` (ver `lib/server/carteira-cliente.ts#ResultadoCarteiraCliente`). */
+export interface ResultadoCarteiraApi {
+  nome: string;
+  delphi: LinhaCarteira[] | null;
+  web: LinhaCarteira[] | null;
+  erro?: string;
+}
+
+export interface MetricasCarteira {
+  totalTitulos: number;
+  valorTotalSaldoDevedor: number;
+  valorTotalPago: number;
+  /** Agrupado pelo campo "Posição" (só existe no Delphi). Vazio se o campo não existir em nenhuma linha. */
+  distribuicaoPorPosicao: { posicao: string; quantidade: number; valorSaldo: number }[];
+}
+
+/**
+ * Parser de número pt-BR (vírgula decimal, ponto de milhar opcional),
+ * tolerante a `number`/`string`/vazio/`null`/`undefined` — nunca lança,
+ * devolve 0 em caso de dúvida. Movido de `components/carteira-real-panel.tsx`
+ * (função `paraNumero`), mesma regra.
+ */
+export function paraNumeroBr(valor: unknown): number {
+  if (typeof valor === 'number') return Number.isFinite(valor) ? valor : 0;
+  if (typeof valor !== 'string') return 0;
+
+  const texto = valor.trim();
+  if (texto === '') return 0;
+
+  // Números do Delphi/ABEWEB costumam vir em formato pt-BR (vírgula decimal,
+  // às vezes com ponto de milhar) — normaliza antes de converter.
+  if (texto.includes(',')) {
+    const numero = Number(texto.replace(/\./g, '').replace(',', '.'));
+    return Number.isFinite(numero) ? numero : 0;
+  }
+
+  const numero = Number(texto);
+  return Number.isFinite(numero) ? numero : 0;
+}
+
+function normalizar(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase();
+}
+
+/**
+ * Busca case/acento-insensível (normalize NFD, strip diacríticos, lowercase,
+ * `includes`) pelo nome da coluna que contenha `substring`. Movido de
+ * `encontrarChaveSaldo` em `components/carteira-real-panel.tsx`, generalizado
+ * para aceitar o substring como parâmetro (ex.: `'saldo devedor'`,
+ * `'valor pago'`, `'posi'` — este último cobre "Posição" com e sem acento).
+ */
+export function encontrarChave(linha: LinhaCarteira, substring: string): string | null {
+  const alvo = normalizar(substring);
+  const chave = Object.keys(linha).find((nomeColuna) => normalizar(nomeColuna).includes(alvo));
+  return chave ?? null;
+}
+
+/**
+ * Um único loop pelas linhas (nada de vários `.filter`/`.reduce` separados —
+ * a carteira pode ter dezenas de milhares de linhas): soma saldo devedor e
+ * valor pago via `paraNumeroBr` + `encontrarChave`, e agrupa por posição
+ * (chave achada por `encontrarChave(linha, 'posi')`). Linha sem o campo
+ * "Posição" não entra no agrupamento, mas ainda conta pro total de títulos e
+ * pelas somas de saldo/pago.
+ */
+export function calcularMetricasCarteira(linhas: LinhaCarteira[]): MetricasCarteira {
+  let valorTotalSaldoDevedor = 0;
+  let valorTotalPago = 0;
+  const posicaoPorNome = new Map<string, { quantidade: number; valorSaldo: number }>();
+
+  for (const linha of linhas) {
+    const chaveSaldo = encontrarChave(linha, 'saldo devedor');
+    const saldo = chaveSaldo ? paraNumeroBr(linha[chaveSaldo]) : 0;
+    valorTotalSaldoDevedor += saldo;
+
+    const chavePago = encontrarChave(linha, 'valor pago');
+    if (chavePago) valorTotalPago += paraNumeroBr(linha[chavePago]);
+
+    const chavePosicao = encontrarChave(linha, 'posi');
+    if (chavePosicao) {
+      const posicao = String(linha[chavePosicao] ?? '').trim() || '(sem posição)';
+      const atual = posicaoPorNome.get(posicao) ?? { quantidade: 0, valorSaldo: 0 };
+      atual.quantidade += 1;
+      atual.valorSaldo += saldo;
+      posicaoPorNome.set(posicao, atual);
+    }
+  }
+
+  const distribuicaoPorPosicao = Array.from(posicaoPorNome.entries()).map(([posicao, dados]) => ({
+    posicao,
+    quantidade: dados.quantidade,
+    valorSaldo: dados.valorSaldo,
+  }));
+
+  return {
+    totalTitulos: linhas.length,
+    valorTotalSaldoDevedor,
+    valorTotalPago,
+    distribuicaoPorPosicao,
+  };
+}
+
+/** Mesmo padrão já usado no tooltip do gráfico mock (`components/board/widget-conteudo.tsx`). */
+export function formatarMoeda(valor: number): string {
+  return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}

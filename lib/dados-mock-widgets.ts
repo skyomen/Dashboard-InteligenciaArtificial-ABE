@@ -3,9 +3,11 @@
  * configurado nesta sessão, então todo conteúdo de widget é mock local.
  */
 
+export const ROTULO_EXEMPLO = '(exemplo)';
+
 export const KPI_MOCK = {
   valor: 'R$ 1.284.500,00',
-  rotulo: 'Carteira ativa (exemplo)',
+  rotulo: `Carteira ativa ${ROTULO_EXEMPLO}`,
 };
 
 export interface PontoGrafico {

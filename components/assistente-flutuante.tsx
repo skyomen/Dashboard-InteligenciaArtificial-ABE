@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, MessageCircle, Send, X } from 'lucide-react';
 import { responderPerguntaStub, type ContextoCarteira } from '@/lib/assistente-stub';
 
@@ -22,13 +22,20 @@ function idMensagem(): string {
  * sessão, nenhuma chamada de rede acontece. O badge "(demonstração)" deixa
  * isso visível na própria tela, para ninguém confundir com o pipeline real.
  */
-export function AssistenteFlutuante({ contextoCarteira }: { contextoCarteira?: ContextoCarteira }) {
+export const AssistenteFlutuante = memo(function AssistenteFlutuante({
+  contextoCarteira,
+}: {
+  contextoCarteira?: ContextoCarteira;
+}) {
   const [aberto, setAberto] = useState(false);
   const [mensagens, setMensagens] = useState<Mensagem[]>([]);
   const [pergunta, setPergunta] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [avisoVoz, setAvisoVoz] = useState(false);
   const fimDaListaRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const botaoAbrirRef = useRef<HTMLButtonElement>(null);
+  const primeiraRenderRef = useRef(true);
 
   useEffect(() => {
     fimDaListaRef.current?.scrollIntoView({ block: 'nearest' });
@@ -39,6 +46,29 @@ export function AssistenteFlutuante({ contextoCarteira }: { contextoCarteira?: C
     const timeout = setTimeout(() => setAvisoVoz(false), 4000);
     return () => clearTimeout(timeout);
   }, [avisoVoz]);
+
+  useEffect(() => {
+    if (primeiraRenderRef.current) {
+      primeiraRenderRef.current = false;
+      return;
+    }
+    if (aberto) {
+      inputRef.current?.focus();
+    } else {
+      botaoAbrirRef.current?.focus();
+    }
+  }, [aberto]);
+
+  useEffect(() => {
+    if (!aberto) return;
+    function aoTeclar(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setAberto(false);
+      }
+    }
+    document.addEventListener('keydown', aoTeclar);
+    return () => document.removeEventListener('keydown', aoTeclar);
+  }, [aberto]);
 
   async function enviar() {
     const texto = pergunta.trim();
@@ -142,6 +172,7 @@ export function AssistenteFlutuante({ contextoCarteira }: { contextoCarteira?: C
               <Mic className="h-4 w-4" strokeWidth={1.8} />
             </button>
             <input
+              ref={inputRef}
               data-testid="assistente-input"
               value={pergunta}
               onChange={(e) => setPergunta(e.target.value)}
@@ -165,6 +196,7 @@ export function AssistenteFlutuante({ contextoCarteira }: { contextoCarteira?: C
 
       {!aberto && (
         <button
+          ref={botaoAbrirRef}
           type="button"
           data-testid="assistente-botao-abrir"
           aria-label="Abrir assistente de relatórios"
@@ -176,4 +208,4 @@ export function AssistenteFlutuante({ contextoCarteira }: { contextoCarteira?: C
       )}
     </div>
   );
-}
+});
