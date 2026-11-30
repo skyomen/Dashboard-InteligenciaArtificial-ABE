@@ -10,6 +10,8 @@ import { gsap } from "gsap";
 
 import "@fontsource-variable/manrope";
 
+import { formatarMoeda, type MetricasCarteira } from "@/lib/carteira-metricas";
+
 
 
 /** A spatial analytics workspace with four views, sample records, and local CSV export.
@@ -24,6 +26,14 @@ export interface GlassyDashboardProps {
   workspaceName?: string;
   panelFrost?: number;
   initialTheme?: "light" | "dark";
+  /** Dados reais da carteira do cliente (DEC-0088), carregados manualmente fora deste
+   * componente (ver `components/carteira-real-panel.tsx`, ADR-0005). `metricas` é `null`
+   * antes do primeiro carregamento com sucesso. */
+  carteira?: {
+    metricas: MetricasCarteira | null;
+    carregando: boolean;
+    erro?: string | null;
+  };
 }
 
 const studioPhoto = "https://cdn.21st.dev/assets/mirror/ea/ea9270b3b7246283219ac52fa77a1213e9d1efb285d76348d3620609ba6cefa7.jpg";
@@ -289,6 +299,7 @@ const dashboardStyles = `
 }
 .gd-panel-head h2 { font-size: 14px; font-weight: 810; letter-spacing: -.024em; }
 .gd-panel-head p { font-size: 11px; color: var(--gd-muted); margin-block-start: 3px; }
+.gd-panel-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .gd-metric { display: flex; flex-direction: column; justify-content: space-between; min-block-size: 112px; padding: 11px 12px; }
 .gd-metric[data-tone="teal"] {
   --gd-coral: #ffc8b8;
@@ -309,6 +320,12 @@ const dashboardStyles = `
 .gd-metric[data-tone="teal"] .gd-metric-icon { background: rgb(235 255 247 / 16%); }
 .gd-metric-value { display: block; font-size: clamp(22px, 2.35vw, 35px); line-height: 1.05; margin-block: 3px 7px; letter-spacing: -.052em; font-weight: 815; }
 .gd-summary .gd-metric-value { font-size: clamp(20px, 2vw, 31px); }
+/* Valor BRL longo (DEC-0089): o card pequeno (.gd-metric-value, usado em "Valor pago"
+   e em "Revenue" na aba Metrics) é bem mais estreito que o grande (.gd-balance-number
+   abaixo), então usa um clamp bem menor pro mesmo comprimento de texto. Nunca encolhe
+   mais que isso nem esconde dígito — ver classeTamanhoValor() no JS abaixo. */
+.gd-app .gd-metric-value[data-gd-size="md"] { font-size: clamp(13px, 1.3vw, 16px); }
+.gd-app .gd-metric-value[data-gd-size="sm"] { font-size: clamp(11px, 1.1vw, 13px); }
 .gd-metric-caption, .gd-balance-change { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--gd-muted); font-size: 10px; font-weight: 680; }
 .gd-delta {
   display: inline-flex; align-items: center; gap: 2px; color: var(--gd-teal); font-weight: 850;
@@ -317,10 +334,19 @@ const dashboardStyles = `
 }
 .gd-delta[data-attention="true"] { color: var(--gd-coral); background: color-mix(in srgb, var(--gd-coral) 11%, transparent); }
 .gd-delta svg { width: 11px; height: 11px; stroke-width: 2.4; }
+.gd-skeleton { display: inline-block; border-radius: 8px; background: var(--gd-track); animation: gd-pulse 1.4s ease-in-out infinite; }
+@keyframes gd-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+.gd-metric-skeleton-value { inline-size: 72%; block-size: clamp(22px, 2.35vw, 35px); margin-block: 3px 7px; }
+.gd-balance-skeleton { inline-size: min(220px, 60%); block-size: clamp(28px, 3.85vw, 57px); }
+.gd-metric-error { color: var(--gd-coral); font-size: 11px; font-weight: 760; line-height: 1.35; }
 
 .gd-balance .gd-panel-head { align-items: center; margin-block-end: 9px; }
 .gd-unit { border-radius: 6px; padding: 4px 6px; background: var(--gd-raised); font-size: 10px; font-weight: 810; }
 .gd-balance-number { font-size: clamp(28px, 3.85vw, 57px); font-weight: 820; letter-spacing: -.077em; line-height: 1.02; }
+/* Valor BRL longo (DEC-0089): card grande, mais largo que o .gd-metric-value, então
+   aguenta um clamp maior pro mesmo comprimento de texto — ver classeTamanhoValor() no JS abaixo. */
+.gd-app .gd-balance-number[data-gd-size="md"] { font-size: clamp(24px, 3.2vw, 44px); }
+.gd-app .gd-balance-number[data-gd-size="sm"] { font-size: clamp(18px, 2.4vw, 32px); }
 .gd-balance-change { margin-block-start: 7px; }
 .gd-balance-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-block: 13px 12px; }
 .gd-streams { display: flex; border-radius: 12px; background: var(--gd-inner); padding: 8px 2px; }
@@ -657,14 +683,31 @@ const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD",
 const usdCompact = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format;
 
 type ChartTone = "coral" | "ink" | "teal" | "ochre";
-type CountFormat = "number" | "usd" | "compact" | "percent";
+// "brl" é o único formato usado para dinheiro real da carteira (DEC-0088) — sempre via
+// `formatarMoeda`, nunca formatado à mão aqui.
+type CountFormat = "number" | "usd" | "compact" | "percent" | "brl";
 
 const formatCount: Record<CountFormat, (value: number) => string> = {
   number: value => number.format(Math.round(value)),
   usd,
   compact: usdCompact,
   percent: value => `${value.toFixed(1)}%`,
+  brl: formatarMoeda,
 };
+
+/** Classifica o texto formatado pelo comprimento, pra reduzir o `font-size` quando
+ * um valor longo (hoje, só BRL por extenso — DEC-0088/DEC-0089 — chega a 17-18
+ * caracteres, ex. "R$ 31.347.906,63") cortaria ou sobreporia o card vizinho. O
+ * `clamp()` base de `.gd-balance-number`/`.gd-metric-value` foi calibrado pros
+ * números fictícios curtos do demo ("$47.2K", 6 caracteres) — essa função decide
+ * qual `data-gd-size` aplicar; o tamanho real de cada variante mora no CSS logo
+ * abaixo (`dashboardStyles`), já que o card grande e o pequeno têm larguras bem
+ * diferentes. `undefined` deixa o `clamp()` padrão (valores curtos, sem risco). */
+function classeTamanhoValor(texto: string): "md" | "sm" | undefined {
+  if (texto.length >= 15) return "sm";
+  if (texto.length >= 10) return "md";
+  return undefined;
+}
 
 function Counter({ value, format = "number" }: { value: number; format?: CountFormat }) {
   const text = formatCount[format](value);
@@ -857,18 +900,89 @@ type MetricProps = {
   change?: string;
   detail?: string;
   tone?: "teal" | "coral";
+  /** Número fictício mantido de propósito (sem equivalente real na ABE) — mostra o
+   * badge "Dados de demonstração" para não ser confundido com dado real (DEC-0089). */
+  demo?: boolean;
 };
 
-function Metric({ title, icon, value, format, change, detail, tone }: MetricProps) {
+/** Badge fixo "Dados de demonstração", reaproveitando a classe `gd-status` já existente. */
+function DemoBadge() {
+  return <span className="gd-status" data-state="ink"><i aria-hidden="true" />Dados de demonstração</span>;
+}
+
+function Metric({ title, icon, value, format, change, detail, tone, demo }: MetricProps) {
+  const texto = formatCount[format ?? "number"](value);
   return <article className="gd-metric" data-tone={tone} data-gd-enter>
     <div className="gd-metric-head"><span>{title}</span><span className="gd-metric-icon" aria-hidden="true">{icon}</span></div>
-    <strong className="gd-metric-value"><Counter value={value} format={format} /></strong>
+    <strong className="gd-metric-value" data-gd-size={classeTamanhoValor(texto)}><Counter value={value} format={format} /></strong>
+    {demo && <div style={{ marginBlockEnd: 4 }}><DemoBadge /></div>}
     <div className="gd-metric-caption">
       {change && <span className="gd-delta" data-attention={tone === "coral"}>
         {change.startsWith("−") ? <ArrowDownRight aria-hidden="true" /> : <ArrowUpRight aria-hidden="true" />}{change}
       </span>}
       <span>{detail ?? "vs prior period"}</span>
     </div>
+  </article>;
+}
+
+type EstadoCarteira = "pendente" | "carregando" | "erro" | "pronto";
+
+/** Deriva o estado de carregamento da carteira (DEC-0088/ADR-0005): sem `carteira`
+ * (prop não passada) conta como "pendente", igual a antes do primeiro clique. */
+function estadoCarteira(carteira?: GlassyDashboardProps["carteira"]): EstadoCarteira {
+  if (!carteira) return "pendente";
+  if (carteira.carregando) return "carregando";
+  if (carteira.erro) return "erro";
+  return carteira.metricas ? "pronto" : "pendente";
+}
+
+/** Normaliza (remove acento, lowercase) só para comparar o nome de uma posição —
+ * não é cálculo monetário, então não precisa morar em lib/carteira-metricas.ts. */
+function normalizarTexto(texto: string): string {
+  return texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/** Soma de `quantidade` nas posições cujo nome contém "devolv" (ex.: "Devolvido"). */
+function somaDevolvidos(metricas: MetricasCarteira): number {
+  return metricas.distribuicaoPorPosicao
+    .filter(item => normalizarTexto(item.posicao).includes("devolv"))
+    .reduce((total, item) => total + item.quantidade, 0);
+}
+
+/** Uma das 6 métricas reais do mapeamento (DEC-0088): mesmo card do `Metric`, mas com os
+ * 4 estados obrigatórios do carregamento manual (ADR-0005) — pendente ("—"), carregando
+ * (skeleton), erro (mensagem visível) e pronto (valor real, com a animação do `Metric`). */
+function MetricCarteira({ title, icon, value, format = "number", tone, estado, erro, detail }: {
+  title: string;
+  icon: ReactNode;
+  value: number;
+  format?: CountFormat;
+  tone?: "teal" | "coral";
+  estado: EstadoCarteira;
+  erro?: string | null;
+  detail?: string;
+}) {
+  if (estado === "pronto") {
+    return <Metric title={title} icon={icon} value={value} format={format} tone={tone} detail={detail ?? "Carteira carregada"} />;
+  }
+  if (estado === "carregando") {
+    return <article className="gd-metric" data-tone={tone} data-gd-enter>
+      <div className="gd-metric-head"><span>{title}</span><span className="gd-metric-icon" aria-hidden="true">{icon}</span></div>
+      <span className="gd-skeleton gd-metric-skeleton-value" role="status" aria-label={`Carregando ${title}`} />
+      <div className="gd-metric-caption"><span>Carregando dados do cliente…</span></div>
+    </article>;
+  }
+  if (estado === "erro") {
+    return <article className="gd-metric" data-tone="coral" data-gd-enter>
+      <div className="gd-metric-head"><span>{title}</span><span className="gd-metric-icon" aria-hidden="true">{icon}</span></div>
+      <strong className="gd-metric-value" style={{ fontSize: "15px" }}>Erro</strong>
+      <div className="gd-metric-caption"><span className="gd-metric-error" role="alert">{erro ?? "Falha ao carregar os dados do cliente."}</span></div>
+    </article>;
+  }
+  return <article className="gd-metric" data-tone={tone} data-gd-enter>
+    <div className="gd-metric-head"><span>{title}</span><span className="gd-metric-icon" aria-hidden="true">{icon}</span></div>
+    <strong className="gd-metric-value">—</strong>
+    <div className="gd-metric-caption"><span>Carregue os dados do cliente</span></div>
   </article>;
 }
 
@@ -885,11 +999,14 @@ function Activity() {
     && (status === "All statuses" || item.status === status));
 
   return <Panel title="Recent activity" className="gd-activity" action={
-    <div className="gd-table-tools">
-      <label className="gd-search"><Search aria-hidden="true" /><input type="search" placeholder="Search activity" aria-label="Search activity" value={query} onChange={event => setQuery(event.target.value)} /></label>
-      <label className="gd-filter"><Filter aria-hidden="true" /><select aria-label="Filter activity" value={status} onChange={event => setStatus(event.target.value)}>
-        {["All statuses", "Complete", "Needs review", "Scheduled", "Exceptions"].map(item => <option key={item}>{item}</option>)}
-      </select></label>
+    <div className="gd-panel-actions">
+      <DemoBadge />
+      <div className="gd-table-tools">
+        <label className="gd-search"><Search aria-hidden="true" /><input type="search" placeholder="Search activity" aria-label="Search activity" value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <label className="gd-filter"><Filter aria-hidden="true" /><select aria-label="Filter activity" value={status} onChange={event => setStatus(event.target.value)}>
+          {["All statuses", "Complete", "Needs review", "Scheduled", "Exceptions"].map(item => <option key={item}>{item}</option>)}
+        </select></label>
+      </div>
     </div>
   }>
     <div className="gd-table-scroll">
@@ -901,40 +1018,61 @@ function Activity() {
   </Panel>;
 }
 
-function CommandView({ period, open }: { period: Period; open: (view: View) => void }) {
+function CommandView({ period, open, carteira }: { period: Period; open: (view: View) => void; carteira?: GlassyDashboardProps["carteira"] }) {
   const stats = analytics[period];
-  const streams = [{ label: "Subscriptions", ratio: .686 }, { label: "Services", ratio: .208 }, { label: "Add-ons", ratio: .106 }];
-  const sources = streams.map(({ label, ratio }) => ({ label, value: Math.round(stats.revenue * ratio) }));
+  const estado = estadoCarteira(carteira);
+  const metricas = carteira?.metricas ?? null;
+  // Até 3 posições com maior saldo (item 2 do mapeamento DEC-0088), no lugar das
+  // "Streams" (Subscriptions/Services/Add-ons) fictícias.
+  const topPosicoes = metricas
+    ? [...metricas.distribuicaoPorPosicao].sort((a, b) => b.valorSaldo - a.valorSaldo).slice(0, 3)
+    : [];
   return <div className="gd-command-grid">
-    <Panel title="Total revenue" className="gd-balance" action={<span className="gd-unit">USD</span>}>
-      <div className="gd-balance-number"><Counter value={stats.revenue} format="usd" /></div>
-      <div className="gd-balance-change"><span className="gd-delta"><ArrowUpRight aria-hidden="true" />{stats.revenueChange}</span><span>vs prior period</span></div>
+    <Panel title="Saldo devedor total" className="gd-balance">
+      {estado === "carregando" ? (
+        <div role="status" aria-label="Carregando saldo devedor total"><span className="gd-skeleton gd-balance-skeleton" aria-hidden="true" /></div>
+      ) : estado === "erro" ? (
+        <div className="gd-metric-error" role="alert">{carteira?.erro}</div>
+      ) : estado === "pendente" ? (
+        <div className="gd-balance-number">—</div>
+      ) : (
+        <div className="gd-balance-number" data-gd-size={classeTamanhoValor(formatarMoeda(metricas!.valorTotalSaldoDevedor))}>
+          <Counter value={metricas!.valorTotalSaldoDevedor} format="brl" />
+        </div>
+      )}
+      <div className="gd-balance-change"><span>
+        {estado === "pronto" ? "Carteira carregada" : estado === "carregando" ? "Carregando dados do cliente…" : estado === "erro" ? "Falha ao carregar os dados" : "Carregue os dados do cliente"}
+      </span></div>
       <div className="gd-balance-actions">
         <button type="button" className="gd-primary" onClick={() => open("trends")}>View trends <ArrowUpRight aria-hidden="true" /></button>
         <button type="button" className="gd-secondary" onClick={() => open("metrics")}>View metrics <ArrowRight aria-hidden="true" /></button>
       </div>
-      <div className="gd-streams" aria-label="Revenue sources">{sources.map(item => (
-        <div key={item.label}><span>{item.label}</span><strong>{usd(item.value)}</strong></div>
-      ))}</div>
+      <div className="gd-streams" aria-label="Por posição">
+        {estado === "pronto"
+          ? (topPosicoes.length > 0
+            ? topPosicoes.map(item => <div key={item.posicao}><span>{item.posicao}</span><strong>{formatarMoeda(item.valorSaldo)}</strong></div>)
+            : <div><span>Sem dados de posição</span></div>)
+          : <div><span>{estado === "carregando" ? "Carregando…" : "Carregue os dados do cliente"}</span></div>}
+      </div>
     </Panel>
     <div className="gd-summary">
-      <Metric title="Automations run" icon={<Zap />} value={stats.automation} change="+9.6%" tone="teal" />
-      <Metric title="Subscribers" icon={<Users />} value={stats.subscribers} change="+124" detail="this month" />
-      <Metric title="Churn rate" icon={<ArrowDownRight />} value={4.2} format="percent" change="+0.6%" tone="coral" />
-      <Metric title="Open tickets" icon={<ListChecks />} value={12} detail="9 resolved today" />
+      <MetricCarteira title="Valor pago" icon={<CircleDollarSign />} format="brl" value={metricas?.valorTotalPago ?? 0} tone="teal" estado={estado} erro={carteira?.erro} />
+      <Metric title="Subscribers" icon={<Users />} value={stats.subscribers} change="+124" detail="this month" demo />
+      <Metric title="Churn rate" icon={<ArrowDownRight />} value={4.2} format="percent" change="+0.6%" tone="coral" demo />
+      <Metric title="Open tickets" icon={<ListChecks />} value={12} detail="9 resolved today" demo />
     </div>
-    <Panel title="Automation activity" subtitle="Completed and sent to review · last 7 days" className="gd-command-chart">
+    <Panel title="Automation activity" subtitle="Completed and sent to review · last 7 days" className="gd-command-chart" action={<DemoBadge />}>
       <StackChart items={automationActivity.map(item => ({ label: item.label, lower: item.complete, upper: item.review }))}
         labels={["Complete", "Review"]} tones={["ink", "teal"]} format={number.format} title="Automation runs by day" />
     </Panel>
     <div className="gd-command-side">
-      <Panel title="Automation capacity" className="gd-capacity">
+      <Panel title="Automation capacity" className="gd-capacity" action={<DemoBadge />}>
         <div className="gd-capacity-track" role="meter" aria-label="Monthly automation capacity" aria-valuenow={1284} aria-valuemin={0} aria-valuemax={2200}>
           <span className="gd-fill" style={{ width: `${1284 / 2200 * 100}%` }} />
         </div>
         <div className="gd-capacity-label"><span><strong>1,284</strong> used</span><span>2,200 monthly runs</span></div>
       </Panel>
-      <Panel title="Approvals" subtitle="Decisions that need an owner" className="gd-approvals">
+      <Panel title="Approvals" subtitle="Decisions that need an owner" className="gd-approvals" action={<DemoBadge />}>
         <div className="gd-approval-content"><span className="gd-list-icon"><ShieldCheck aria-hidden="true" /></span>
           <div><strong>Owner review</strong><small>Refunds and renewal campaigns</small></div>
           <button type="button" className="gd-icon-button" aria-label="Open Premium Operations" onClick={() => open("operations")}><ArrowUpRight aria-hidden="true" /></button></div>
@@ -944,37 +1082,47 @@ function CommandView({ period, open }: { period: Period; open: (view: View) => v
   </div>;
 }
 
-function AnalyticsMetrics({ period, trend }: { period: Period; trend?: boolean }) {
+function AnalyticsMetrics({ period, trend, carteira }: { period: Period; trend?: boolean; carteira?: GlassyDashboardProps["carteira"] }) {
   const stats = analytics[period];
   const costTotal = Math.round(stats.costs.reduce((total, cost) => total + cost, 0) * 1000);
   const margin = (stats.revenue - costTotal) / stats.revenue * 100;
+  const estado = estadoCarteira(carteira);
+  const metricas = carteira?.metricas ?? null;
   return <div className="gd-metric-grid">
-    <Metric title="Revenue" icon={<CircleDollarSign />} value={stats.revenue} format="compact" change={stats.revenueChange} tone="teal" />
+    {trend
+      // Trends tab inteira fica fictícia (item 9 do mapeamento) — "Revenue" aqui usa o
+      // mesmo dado de amostra de sempre.
+      ? <Metric title="Revenue" icon={<CircleDollarSign />} value={stats.revenue} format="compact" change={stats.revenueChange} tone="teal" demo />
+      // Metrics tab: "Revenue" vira real (item 5 do mapeamento).
+      : <MetricCarteira title="Revenue" icon={<CircleDollarSign />} format="brl" value={metricas?.valorTotalSaldoDevedor ?? 0} tone="teal" estado={estado} erro={carteira?.erro} />}
     {trend ? <>
-      <Metric title="Operating costs" icon={<ArrowDownRight />} value={costTotal} format="compact" detail="in this period" />
-      <Metric title="Net revenue" icon={<Box />} value={stats.revenue - costTotal} format="compact" detail="after operating costs" />
-      <Metric title="Operating margin" icon={<CircleDollarSign />} value={margin} format="percent" detail="of revenue" />
+      <Metric title="Operating costs" icon={<ArrowDownRight />} value={costTotal} format="compact" detail="in this period" demo />
+      <Metric title="Net revenue" icon={<Box />} value={stats.revenue - costTotal} format="compact" detail="after operating costs" demo />
+      <Metric title="Operating margin" icon={<CircleDollarSign />} value={margin} format="percent" detail="of revenue" demo />
     </> : <>
-      <Metric title="Orders" icon={<ShoppingBag />} value={stats.orders} change={stats.orderChange} />
-      <Metric title="Visitors" icon={<Eye />} value={stats.visitors} change={stats.visitorChange} />
-      <Metric title="Refunds" icon={<ArrowDownRight />} value={stats.refunds} change={stats.refundChange} />
+      <MetricCarteira title="Títulos" icon={<ShoppingBag />} format="number" value={metricas?.totalTitulos ?? 0} estado={estado} erro={carteira?.erro} />
+      <Metric title="Visitors" icon={<Eye />} value={stats.visitors} change={stats.visitorChange} demo />
+      <MetricCarteira title="Devolvidos" icon={<ArrowDownRight />} format="number" value={metricas ? somaDevolvidos(metricas) : 0} estado={estado} erro={carteira?.erro} />
     </>}
   </div>;
 }
 
-function AnalyticsView({ period, type, download }: {
+function AnalyticsView({ period, type, download, carteira }: {
   period: Period;
   type: "trends" | "metrics";
   download: () => void;
+  carteira?: GlassyDashboardProps["carteira"];
 }) {
   const stats = analytics[period];
   const trend = type === "trends";
   return <div className="gd-analytics">
-    <AnalyticsMetrics period={period} trend={trend} />
+    <AnalyticsMetrics period={period} trend={trend} carteira={carteira} />
     <div className="gd-analytics-grid">
       <Panel title={trend ? "Revenue vs operating costs" : "Revenue by device"}
         subtitle={trend ? "Compare revenue and costs across the selected period" : "Desktop and mobile revenue across the selected period"}
-        action={trend && <Legend entries={[{ label: "Revenue", tone: "coral" }, { label: "Costs", tone: "ink" }]} />}>
+        action={trend
+          ? <div className="gd-panel-actions"><Legend entries={[{ label: "Revenue", tone: "coral" }, { label: "Costs", tone: "ink" }]} /><DemoBadge /></div>
+          : <DemoBadge />}>
         {trend ? <RevenueChart labels={stats.axis} revenue={stats.collected} costs={stats.costs} />
           : <StackChart title="Revenue by device and date" labels={["Desktop", "Mobile"]} tones={["ink", "coral"]} format={usd}
             items={stats.axis.map((label, index) => {
@@ -983,7 +1131,7 @@ function AnalyticsView({ period, type, download }: {
               return { label, lower, upper: sum - lower };
             })} />}
       </Panel>
-      <Panel title="Traffic by device" className="gd-device-panel">
+      <Panel title="Traffic by device" className="gd-device-panel" action={<DemoBadge />}>
         <DeviceChart mix={stats.devices} visitors={stats.visitors} />
       </Panel>
     </div>
@@ -1169,6 +1317,7 @@ function GlassyDashboard({
   workspaceName = "ATLAS",
   panelFrost = 12,
   initialTheme = "light",
+  carteira,
 }: GlassyDashboardProps = {}) {
   const [view, setView] = useState<View>(routeFromHash);
   const [active, setActive] = useState(view);
@@ -1295,7 +1444,10 @@ function GlassyDashboard({
           <div className="gd-stage-scroll" ref={scrollArea}>
             <header className="gd-view-head">
               <div>
-                <h1>{current.label}</h1>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <h1>{current.label}</h1>
+                  {view === "operations" && <DemoBadge />}
+                </div>
                 <p>{current.description}</p>
               </div>
               <div className="gd-view-actions">
@@ -1308,8 +1460,8 @@ function GlassyDashboard({
               </div>
             </header>
             <div className="gd-content" ref={content} key={view} data-view={view}>
-              {view === "command" && <CommandView period={period} open={selectView} />}
-              {(view === "trends" || view === "metrics") && <AnalyticsView period={period} type={view} download={downloadReport} />}
+              {view === "command" && <CommandView period={period} open={selectView} carteira={carteira} />}
+              {(view === "trends" || view === "metrics") && <AnalyticsView period={period} type={view} download={downloadReport} carteira={carteira} />}
               {view === "operations" && <OperationsView work={work} inspect={inspect} />}
             </div>
           </div>
