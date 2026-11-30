@@ -17,8 +17,11 @@
     "test": "node --import tsx --test"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.0",
+    "@gsap/react": "^2.1.2",
     "@supabase/ssr": "^0.6.1",
     "@supabase/supabase-js": "^2.49.1",
+    "gsap": "^3.15.1",
     "lucide-react": "^1.21.0",
     "mssql": "^12.8.1",
     "next": "^15.0.0",
