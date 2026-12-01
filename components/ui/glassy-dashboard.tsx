@@ -1,8 +1,8 @@
 "use client";
 
-import { useId, useState, type CSSProperties, type ReactNode, useEffect, useRef, type MouseEvent } from "react";
+import { useId, useState, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, type MouseEvent } from "react";
 
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Box, CircleDollarSign, Clock3, Download, Ellipsis, Eye, Filter, ListChecks, Search, ShieldCheck, ShoppingBag, TriangleAlert, Users, Zap, ArrowDownToLine, BarChart3, Bell, BriefcaseBusiness, ChevronRight, Command, LayoutDashboard, Moon, Sun, TrendingUp, X } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Box, CircleDollarSign, Clock3, Download, Ellipsis, Eye, Filter, Globe, ListChecks, Search, ShieldCheck, ShoppingBag, TriangleAlert, Users, Zap, ArrowDownToLine, BarChart3, Bell, BriefcaseBusiness, ChevronRight, Command, LayoutDashboard, Moon, Sun, TrendingUp, X } from "lucide-react";
 
 import { useGSAP } from "@gsap/react";
 
@@ -10,7 +10,13 @@ import { gsap } from "gsap";
 
 import "@fontsource-variable/manrope";
 
+import type { Layout } from "react-grid-layout/legacy";
+
 import { formatarMoeda, type MetricasCarteira } from "@/lib/carteira-metricas";
+
+import { CHAVE_IDIOMA_LOCALSTORAGE, dicionarios, type Dicionario, type Idioma } from "@/components/ui/glassy-dashboard-i18n";
+
+import { GradeComando, type ItemGradeComando } from "@/components/ui/glassy-dashboard-grade";
 
 
 
@@ -44,6 +50,12 @@ export interface GlassyDashboardProps {
   /** Conteúdo extra renderizado dentro de `.gd-top-actions`, antes dos botões de
    * tema/notificação (ex.: o botão "Carregar dados do cliente" em `painel-relatorios.tsx`). */
   topBarExtra?: ReactNode;
+  /** Avisa quando o tema MUDA de verdade (clique no sol/lua interno, ou sync do
+   * `initialTheme`) — o componente gerencia o próprio `data-theme` e não existe
+   * outro controle de tema na página (`painel-relatorios.tsx`), então sem isto o
+   * `<html>`/`<body>` nunca sabem que o usuário trocou pro escuro e a área reservada
+   * pelo `pb-24` (fora do `.gd-app`) fica clara mesmo com o dashboard no escuro. */
+  onThemeChange?: (theme: "light" | "dark") => void;
 }
 
 const studioPhoto = "https://cdn.21st.dev/assets/mirror/ea/ea9270b3b7246283219ac52fa77a1213e9d1efb285d76348d3620609ba6cefa7.jpg";
@@ -125,12 +137,43 @@ const dashboardStyles = `
     radial-gradient(ellipse at 15% -10%, hsl(220 71% 30% / 6%), transparent 55%),
     radial-gradient(ellipse at 85% 110%, hsl(41 50% 37% / 5%), transparent 55%),
     hsl(216 33% 97%);
+  /* Cards neutros/brancos em vez da base sépia herdada (item 3): mesmas
+     porcentagens de opacidade da base, só troca o tom quente por branco. */
+  --gd-gloss: rgb(255 255 255 / 45%);
+  --gd-frame: rgb(255 255 255 / 23%);
+  --gd-rail: rgb(255 255 255 / 48%);
+  --gd-card: rgb(255 255 255 / 46%);
+  --gd-raised: rgb(255 255 255 / 81%);
+  --gd-inner: rgb(255 255 255 / 37%);
+  --gd-pick: #ffffff;
+  --gd-edge-light: rgb(255 255 255 / 84%);
+  /* Faltava nesta lista (item 2): --gd-surface ficava com o valor sépia original
+     (#f6ece2) mesmo em modo institucional, porque é usado por .gd-dialog (todos os
+     modais) e outros elementos fora dos cartões de vidro acima — sem isto, os
+     modais renderizavam com fundo creme enquanto o resto do dashboard já estava
+     neutro, dando a impressão de dois sistemas de cor na mesma tela. */
+  --gd-surface: #ffffff;
 }
 .gd-app[data-bg="institucional"][data-theme="dark"] {
   background:
     radial-gradient(ellipse at 15% -10%, hsl(217 62% 60% / 10%), transparent 55%),
     radial-gradient(ellipse at 85% 110%, hsl(41 52% 58% / 8%), transparent 55%),
     hsl(222 44% 8%);
+  /* Mesma ideia no escuro: base neutra fria (derivada de hsl(221 40% 11%)) no
+     lugar do marrom-escuro herdado, mesmas opacidades de antes. */
+  --gd-gloss: rgb(255 255 255 / 13%);
+  --gd-frame: rgb(17 24 39 / 52%);
+  --gd-rail: rgb(17 24 39 / 59%);
+  --gd-card: rgb(17 24 39 / 53%);
+  --gd-raised: rgb(30 41 59 / 82%);
+  --gd-inner: rgb(30 41 59 / 49%);
+  --gd-pick: #eef1f8;
+  --gd-edge-light: rgb(255 255 255 / 49%);
+  /* Mesmo esquecimento do bloco claro acima (item 2): sem isto os modais caíam no
+     marrom-escuro original (#3b302c) em vez do neutro frio do resto do escuro
+     institucional. Um tom levemente mais claro que o fundo da página
+     (hsl(222 44% 8%)), coerente com os outros --gd-* trocados aqui. */
+  --gd-surface: hsl(221 40% 11%);
 }
 
 .gd-app *, .gd-app *::before, .gd-app *::after { box-sizing: border-box; }
@@ -197,6 +240,18 @@ const dashboardStyles = `
 }
 .gd-logo svg { width: 22px; height: 22px; }
 .gd-logo img { width: 29px; height: 29px; object-fit: contain; border-radius: 50%; }
+/* Logo institucional bem maior (item 5) — o círculo padrão (35px/29px) é
+   pensado pro ícone SVG do demo; a marca real precisa de bem mais espaço. */
+.gd-app[data-bg="institucional"] .gd-logo { inline-size: 72px; block-size: 72px; }
+.gd-app[data-bg="institucional"] .gd-logo img { width: 60px; height: 60px; }
+.gd-app[data-bg="institucional"] .gd-top { min-block-size: 96px;
+  /* .gd-top tem backdrop-filter (cria stacking context própria) e é
+     position: static por padrão — sem isto, o .gd-lang-menu (absolute,
+     z-index local a essa context) pinta atrás do .gd-stage-wrap (que é
+     position: relative, bucket de stacking acima de elemento estático)
+     sempre que o menu estoura a altura do header. */
+  position: relative; z-index: 2;
+}
 .gd-brand strong { display: block; font-size: 12px; letter-spacing: .17em; line-height: 1.1; font-weight: 850; }
 .gd-brand small { display: block; margin-block-start: 3px; font-size: 10px; color: var(--gd-muted); }
 .gd-ask {
@@ -242,6 +297,32 @@ const dashboardStyles = `
   position: absolute; block-size: 6px; inline-size: 6px; inset: 9px 9px auto auto; border-radius: 50%;
   background: var(--gd-coral); box-shadow: 0 0 0 2px var(--gd-surface);
 }
+/* Botão "Carregar dados do cliente" (item 2): classes do próprio dashboard em
+   vez do Tailwind do resto do app, pra herdar --gd-* certo nos dois temas. */
+.gd-carteira-botao {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  min-block-size: 40px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid var(--gd-rim); background: var(--gd-raised); color: var(--gd-ink);
+  font-size: 11.5px; font-weight: 790; white-space: nowrap;
+}
+.gd-carteira-botao:hover:not(:disabled) { background: var(--gd-surface); }
+.gd-carteira-botao:disabled { cursor: not-allowed; opacity: .6; }
+.gd-carteira-botao svg { width: 14px; height: 14px; flex: none; }
+/* Seletor de idioma (item 7): botão de globo + menu pequeno ancorado embaixo. */
+.gd-lang { position: relative; }
+.gd-lang-menu {
+  position: absolute; z-index: 5; inset-block-start: calc(100% + 8px); inset-inline-end: 0;
+  display: grid; gap: 2px; min-inline-size: 168px; padding: 5px;
+  border: 1px solid var(--gd-rim); border-radius: 14px; background: var(--gd-surface);
+  box-shadow: 0 12px 30px rgb(var(--gd-dark-shadow) / 20%);
+}
+.gd-lang-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px;
+  border: 0; border-radius: 9px; background: transparent; text-align: start;
+  font-size: 12px; font-weight: 740; color: var(--gd-ink);
+}
+.gd-lang-item:hover { background: var(--gd-inner); }
+.gd-lang-item[data-active="true"] { background: var(--gd-raised); font-weight: 820; }
 
 .gd-stage-wrap { position: relative; margin-block: 11px 0; }
 .gd-stage {
@@ -340,7 +421,9 @@ const dashboardStyles = `
 .gd-panel-head h2 { font-size: 14px; font-weight: 810; letter-spacing: -.024em; }
 .gd-panel-head p { font-size: 11px; color: var(--gd-muted); margin-block-start: 3px; }
 .gd-panel-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.gd-metric { display: flex; flex-direction: column; justify-content: space-between; min-block-size: 112px; padding: 11px 12px; }
+/* container-type (item 1): deixa .gd-metric-value usar cqw abaixo, lendo a
+   LARGURA REAL deste cartão em vez de contar caracteres do texto formatado. */
+.gd-metric { display: flex; flex-direction: column; justify-content: space-between; min-block-size: 112px; padding: 11px 12px; container-type: inline-size; }
 .gd-metric[data-tone="teal"] {
   --gd-coral: #ffc8b8;
   --gd-teal: #b8f1dd;
@@ -358,14 +441,24 @@ const dashboardStyles = `
 }
 .gd-metric-icon svg, .gd-list-icon svg { width: 14px; height: 14px; }
 .gd-metric[data-tone="teal"] .gd-metric-icon { background: rgb(235 255 247 / 16%); }
-.gd-metric-value { display: block; font-size: clamp(22px, 2.35vw, 35px); line-height: 1.05; margin-block: 3px 7px; letter-spacing: -.052em; font-weight: 815; }
-.gd-summary .gd-metric-value { font-size: clamp(20px, 2vw, 31px); }
-/* Valor BRL longo (DEC-0089): o card pequeno (.gd-metric-value, usado em "Valor pago"
-   e em "Revenue" na aba Metrics) é bem mais estreito que o grande (.gd-balance-number
-   abaixo), então usa um clamp bem menor pro mesmo comprimento de texto. Nunca encolhe
-   mais que isso nem esconde dígito — ver classeTamanhoValor() no JS abaixo. */
-.gd-app .gd-metric-value[data-gd-size="md"] { font-size: clamp(13px, 1.3vw, 16px); }
-.gd-app .gd-metric-value[data-gd-size="sm"] { font-size: clamp(11px, 1.1vw, 13px); }
+/* O cqw/clamp abaixo era, numa rodada anterior, o próprio mecanismo de tamanho —
+   e tinha um furo: ele assume uma relação fixa entre largura do cartão e tamanho
+   ideal de fonte, sem medir o texto de verdade. Um BRL longo ("R$ 15.656.415,46")
+   podia quebrar em 2 linhas no mesmo cartão onde um valor curto ("1,847") sobrava
+   espaço. Agora quem define o tamanho de verdade é useAutoFitFontSize/AutoFitValor
+   (abaixo, perto de Counter): mede o scrollWidth do texto FINAL num elemento
+   oculto e faz busca binária até achar o maior tamanho que cabe na largura real
+   do .gd-metric (ResizeObserver), sempre 1 linha. O clamp aqui vira só o valor de
+   PARTIDA/fallback (SSR, antes do primeiro layout effect, ou com JS desligado) —
+   mesmo teto (46px) e piso (18px) de antes, agora só como ponto de partida da
+   busca binária (ver TAMANHO_MAX_METRICA/TAMANHO_MIN_METRICA). O overflow-wrap:
+   anywhere continua sendo o último recurso: cartão absurdamente estreito, onde
+   nem o piso cabe numa linha — aí sim quebra pra 2ª linha (cartão cresce) em vez
+   de cortar ou sobrepor o vizinho. */
+.gd-metric-value {
+  display: block; font-size: clamp(18px, 13.5cqw, 46px); line-height: 1.05;
+  margin-block: 3px 7px; letter-spacing: -.052em; font-weight: 815; overflow-wrap: anywhere;
+}
 .gd-metric-caption, .gd-balance-change { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--gd-muted); font-size: 10px; font-weight: 680; }
 .gd-delta {
   display: inline-flex; align-items: center; gap: 2px; color: var(--gd-teal); font-weight: 850;
@@ -376,25 +469,33 @@ const dashboardStyles = `
 .gd-delta svg { width: 11px; height: 11px; stroke-width: 2.4; }
 .gd-skeleton { display: inline-block; border-radius: 8px; background: var(--gd-track); animation: gd-pulse 1.4s ease-in-out infinite; }
 @keyframes gd-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
-.gd-metric-skeleton-value { inline-size: 72%; block-size: clamp(22px, 2.35vw, 35px); margin-block: 3px 7px; }
-.gd-balance-skeleton { inline-size: min(220px, 60%); block-size: clamp(28px, 3.85vw, 57px); }
+.gd-metric-skeleton-value { inline-size: 72%; block-size: clamp(18px, 13.5cqw, 46px); margin-block: 3px 7px; }
+.gd-balance-skeleton { inline-size: min(220px, 60%); block-size: clamp(24px, 6.5cqw, 57px); }
 .gd-metric-error { color: var(--gd-coral); font-size: 11px; font-weight: 760; line-height: 1.35; }
 
+/* container-type: não é mais usado por .gd-balance-number pra calcular tamanho
+   (ver comentário de .gd-metric-value acima — mesmo mecanismo de auto-fit por
+   medição real, teto/piso 57px/24px). Mantido porque outras regras do painel ainda
+   podem usar cqw no futuro; o clamp abaixo segue só como fallback de SSR/no-JS. */
+.gd-balance { container-type: inline-size; }
 .gd-balance .gd-panel-head { align-items: center; margin-block-end: 9px; }
 .gd-unit { border-radius: 6px; padding: 4px 6px; background: var(--gd-raised); font-size: 10px; font-weight: 810; }
-.gd-balance-number { font-size: clamp(28px, 3.85vw, 57px); font-weight: 820; letter-spacing: -.077em; line-height: 1.02; }
-/* Valor BRL longo (DEC-0089): card grande, mais largo que o .gd-metric-value, então
-   aguenta um clamp maior pro mesmo comprimento de texto — ver classeTamanhoValor() no JS abaixo. */
-.gd-app .gd-balance-number[data-gd-size="md"] { font-size: clamp(24px, 3.2vw, 44px); }
-.gd-app .gd-balance-number[data-gd-size="sm"] { font-size: clamp(18px, 2.4vw, 32px); }
+.gd-balance-number { font-size: clamp(24px, 6.5cqw, 57px); font-weight: 820; letter-spacing: -.077em; line-height: 1.02; overflow-wrap: anywhere; }
 .gd-balance-change { margin-block-start: 7px; }
 .gd-balance-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-block: 13px 12px; }
-.gd-streams { display: flex; border-radius: 12px; background: var(--gd-inner); padding: 8px 2px; }
+.gd-streams { display: flex; border-radius: 12px; background: var(--gd-inner); padding: 10px 2px; }
 .gd-streams div { flex: 1; min-inline-size: 0; padding: 0 7px; }
 .gd-streams div + div { border-inline-start: 1px solid var(--gd-line); }
-.gd-streams span, .gd-streams strong { display: block; }
-.gd-streams span { font-size: 9px; color: var(--gd-muted); }
-.gd-streams strong { font-size: 11px; font-weight: 810; margin-block-start: 4px; }
+.gd-streams span, .gd-streams-valor { display: block; }
+.gd-streams span { font-size: 11px; color: var(--gd-muted); }
+/* Renomeado de ".gd-streams strong" pra uma classe própria: o auto-fit
+   (AutoFitValor) precisa de um seletor direto pro elemento visível e pro seu
+   medidor oculto (que é a mesma tag, ver Metric/CommandView) — não dava pra
+   continuar só com o seletor de descendente "tag dentro de .gd-streams". Mesmo
+   teto de antes (17px, fixo, sem responsividade nenhuma); piso (10px) e
+   overflow-wrap são novos — a lista não tinha piso explícito nem fallback de
+   quebra antes desta rodada. */
+.gd-streams-valor { font-size: 17px; font-weight: 810; margin-block-start: 5px; overflow-wrap: anywhere; }
 .gd-capacity .gd-panel-head, .gd-approvals .gd-panel-head { margin-block-end: 10px; }
 .gd-capacity-track, .gd-mix-track { display: block; height: 7px; border-radius: 999px; overflow: hidden; background: var(--gd-track); }
 .gd-capacity-track .gd-fill { display: block; block-size: 100%; border-radius: inherit; background: var(--gd-teal); transform-origin: left center; }
@@ -658,10 +759,97 @@ const dashboardStyles = `
   .gd-app :is(.gd-metric, .gd-panel, .gd-lane, .gd-dock, button, .gd-stage) { border: 1px solid CanvasText; }
   .gd-dock a[aria-current="page"] { border: 2px solid Highlight; }
 }
+
+/* ---------------------------------------------------------------------------
+ * Grade livre da Central de Comando (GradeComando, glassy-dashboard-grade.tsx)
+ * — só institucional. Mesma ideia visual de app/globals.css (destaque ao
+ * arrastar, contorno tracejado no espaço de destino do board antigo), mas com
+ * os tokens --gd-* do tema institucional em vez de hsl(var(--primary)) etc.,
+ * escopada aqui pra não vazar pro board antigo nem pro modo demo.
+ * ------------------------------------------------------------------------- */
+.gd-app[data-bg="institucional"] .gd-grade-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-end: 12px;
+}
+.gd-app[data-bg="institucional"] .gd-grade-pilha {
+  display: grid;
+  gap: 12px;
+}
+.gd-app[data-bg="institucional"] .gd-grade-item {
+  overflow: hidden;
+  border-radius: 20px;
+}
+.gd-app[data-bg="institucional"] .gd-grade-item > *:last-child {
+  block-size: 100%;
+  box-sizing: border-box;
+}
+.gd-app[data-bg="institucional"] .react-grid-item.react-grid-placeholder {
+  background: color-mix(in srgb, var(--gd-teal) 16%, transparent);
+  border: 2px dashed var(--gd-teal);
+  border-radius: 20px;
+  transition-duration: 100ms;
+  z-index: 2;
+  user-select: none;
+}
+.gd-app[data-bg="institucional"] .react-grid-item.react-draggable-dragging {
+  z-index: 40;
+  box-shadow: 0 8px 24px rgb(var(--gd-dark-shadow) / 24%), 0 2px 6px rgb(var(--gd-dark-shadow) / 16%);
+}
+.gd-app[data-bg="institucional"] .react-grid-item.resizing { z-index: 40; }
+.gd-app[data-bg="institucional"] .gd-grade-alca {
+  position: absolute;
+  inset-block-start: -10px;
+  inset-inline-start: 14px;
+  z-index: 5;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--gd-rim);
+  background: var(--gd-raised);
+  color: var(--gd-ink);
+  box-shadow: 0 2px 7px rgb(var(--gd-dark-shadow) / 20%);
+  cursor: grab;
+}
+.gd-app[data-bg="institucional"] .gd-grade-alca:active { cursor: grabbing; }
+.gd-app[data-bg="institucional"] .gd-grade-alca svg { width: 14px; height: 14px; }
+.gd-app[data-bg="institucional"] .gd-grade-alca:focus-visible {
+  outline: 2px solid var(--gd-focus);
+  outline-offset: 2px;
+}
+.gd-app[data-bg="institucional"] .react-resizable-handle {
+  position: absolute;
+  inset-block-end: 4px;
+  inset-inline-end: 4px;
+  z-index: 5;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 8px;
+  color: var(--gd-muted);
+  cursor: nwse-resize;
+}
+.gd-app[data-bg="institucional"] .react-resizable-handle:hover { background: var(--gd-inner); color: var(--gd-teal); }
+.gd-app[data-bg="institucional"] .react-resizable-handle svg { width: 13px; height: 13px; transform: rotate(90deg); }
+.gd-app[data-bg="institucional"] .react-resizable-handle:focus-visible {
+  outline: 2px solid var(--gd-focus);
+  outline-offset: 2px;
+}
 `;
 
 const periods = ["7 days", "30 days", "90 days"] as const;
 type Period = typeof periods[number];
+
+/** Rótulo do filtro de período (item 6/7) — "Últimos N dias" deixa claro que é
+ * uma janela móvel (os N dias mais recentes), não um intervalo fixo de calendário.
+ * `t` nulo (demo, fora do modo institucional) mantém o texto original em inglês. */
+function periodoLabel(period: Period, t: Dicionario | null): string {
+  if (!t) return period;
+  return period === "7 days" ? t.periodo7 : period === "30 days" ? t.periodo30 : t.periodo90;
+}
 
 const analytics = {
   "7 days": {
@@ -748,33 +936,144 @@ type ChartTone = "coral" | "ink" | "teal" | "ochre";
 // `formatarMoeda`, nunca formatado à mão aqui.
 type CountFormat = "number" | "usd" | "compact" | "percent" | "brl";
 
+/** `formatarMoeda` (DEC-0088) usa o espaço NÃO-quebrável do `Intl` entre "R$" e o
+ * valor ("R$ 31.345.346,24" com NBSP, U+00A0). Troca só pro espaço normal aqui (exibição em
+ * `.gd-metric-value`/`.gd-balance-number`, item 1) — formatação em si continua
+ * 100% de `formatarMoeda`, isto só habilita a quebra de linha no "R$ " em vez de no
+ * meio do número, no caso extremo (cartão muito estreito) em que o `overflow-wrap`
+ * do CSS precisar quebrar linha pra não cortar nem sobrepor o cartão vizinho. */
+const formatarMoedaExibicao = (valor: number) => formatarMoeda(valor).replace(/\u00A0/g, " ");
+
 const formatCount: Record<CountFormat, (value: number) => string> = {
   number: value => number.format(Math.round(value)),
   usd,
   compact: usdCompact,
   percent: value => `${value.toFixed(1)}%`,
-  brl: formatarMoeda,
+  brl: formatarMoedaExibicao,
 };
-
-/** Classifica o texto formatado pelo comprimento, pra reduzir o `font-size` quando
- * um valor longo (hoje, só BRL por extenso — DEC-0088/DEC-0089 — chega a 17-18
- * caracteres, ex. "R$ 31.347.906,63") cortaria ou sobreporia o card vizinho. O
- * `clamp()` base de `.gd-balance-number`/`.gd-metric-value` foi calibrado pros
- * números fictícios curtos do demo ("$47.2K", 6 caracteres) — essa função decide
- * qual `data-gd-size` aplicar; o tamanho real de cada variante mora no CSS logo
- * abaixo (`dashboardStyles`), já que o card grande e o pequeno têm larguras bem
- * diferentes. `undefined` deixa o `clamp()` padrão (valores curtos, sem risco). */
-function classeTamanhoValor(texto: string): "md" | "sm" | undefined {
-  if (texto.length >= 15) return "sm";
-  if (texto.length >= 10) return "md";
-  return undefined;
-}
 
 function Counter({ value, format = "number" }: { value: number; format?: CountFormat }) {
   const text = formatCount[format](value);
   return <>
     <span data-gd-count={value} data-format={format} aria-hidden="true">{text}</span>
     <span className="gd-sr">{text}</span>
+  </>;
+}
+
+// useLayoutEffect dá erro de SSR (o componente não roda no servidor) — isomorphic
+// cai pra useEffect fora do navegador, useLayoutEffect dentro dele.
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+/** Tetos/pisos de cada contexto onde `AutoFitValor` é usado — os mesmos números que
+ * já existiam nos `clamp()` de CSS que este mecanismo substitui (ver comentário
+ * acima de `.gd-metric-value`), exceto o piso da lista "Por posição" (10px), que
+ * não existia antes (decisão desta rodada, já que a lista não tinha piso nenhum). */
+const TAMANHO_MAX_METRICA = 46;
+const TAMANHO_MIN_METRICA = 18;
+const TAMANHO_MAX_SALDO = 57;
+const TAMANHO_MIN_SALDO = 24;
+const TAMANHO_MAX_POSICAO = 17;
+const TAMANHO_MIN_POSICAO = 10;
+
+/** Mede a largura REAL do texto (em vez de supor uma relação fixa entre largura do
+ * cartão e tamanho de fonte, como fazia o `clamp(…, cqw, …)` anterior) e faz busca
+ * binária, do teto até o piso recebidos, até achar o maior `font-size` cujo
+ * `scrollWidth` ainda cabe na largura disponível do elemento PAI de `ref` (o
+ * cartão/célula — `.gd-metric`, `.gd-panel.gd-balance`, a célula de `.gd-streams`).
+ * Roda numa única vez por mudança de `texto` (não a cada frame): a animação de
+ * contagem do GSAP (`useGSAP` mais abaixo) escreve direto no `textContent` do
+ * `Counter` fora do ciclo do React, então medir ali misturaria o tamanho com um
+ * dígito parcial da contagem em curso e "pularia" quando ela terminasse. Por isso a
+ * medição real acontece num elemento ESCONDIDO (`medidorRef`, mesma tag/`className`
+ * do elemento visível pra herdar a mesma fonte/peso/letter-spacing computados), com
+ * `texto` sempre o valor FINAL já formatado — o elemento visível só recebe o
+ * `font-size` já calculado, nunca é medido diretamente. */
+function useAutoFitFontSize(texto: string, tamanhoMaximo: number, tamanhoMinimo: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const medidorRef = useRef<HTMLDivElement>(null);
+  const [fontSize, setFontSize] = useState(tamanhoMaximo);
+  // Caso extremo (ex. cartão absurdamente estreito) em que nem o piso cabe numa
+  // linha só: `false` libera a 2ª linha (overflow-wrap) em vez de cortar o texto
+  // ou deixá-lo vazar sobre o cartão vizinho.
+  const [coube, setCoube] = useState(true);
+
+  useIsomorphicLayoutEffect(() => {
+    const medidor = medidorRef.current;
+    const container = ref.current?.parentElement;
+    if (!medidor || !container) return;
+
+    const recalcular = () => {
+      const estiloContainer = getComputedStyle(container);
+      const disponivel = container.clientWidth
+        - parseFloat(estiloContainer.paddingLeft || "0")
+        - parseFloat(estiloContainer.paddingRight || "0");
+      if (disponivel <= 0) return;
+
+      let baixo = tamanhoMinimo;
+      let alto = Math.max(tamanhoMaximo, tamanhoMinimo);
+      let melhor = tamanhoMinimo;
+      // 14 passos de busca binária bastam pra sub-pixel de precisão no intervalo
+      // de tamanhos usado aqui (teto de até ~57px).
+      for (let passo = 0; passo < 14; passo++) {
+        const meio = (baixo + alto) / 2;
+        medidor.style.fontSize = `${meio}px`;
+        if (medidor.scrollWidth <= disponivel) {
+          melhor = meio;
+          baixo = meio;
+        } else {
+          alto = meio;
+        }
+      }
+      medidor.style.fontSize = `${tamanhoMinimo}px`;
+      const cabeNoPiso = medidor.scrollWidth <= disponivel;
+      medidor.style.fontSize = `${melhor}px`; // deixa o medidor consistente com o tamanho escolhido
+      setFontSize(melhor);
+      setCoube(cabeNoPiso);
+    };
+
+    recalcular();
+    const observer = new ResizeObserver(recalcular);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [texto, tamanhoMaximo, tamanhoMinimo]);
+
+  return { ref, medidorRef, fontSize, coube };
+}
+
+/** Envolve um valor numérico (`children`, tipicamente um `Counter`) garantindo que
+ * ele sempre caiba numa única linha, no maior tamanho de fonte possível pra largura
+ * real do cartão — ver `useAutoFitFontSize` acima pra como o tamanho é calculado.
+ * `texto` é o valor final já formatado (ex. "R$ 31.345.346,24"), usado só pra medir;
+ * o que renderiza de fato é `children`, que pode estar no meio da animação de
+ * contagem do GSAP. `as` escolhe a tag real (importa quando há CSS de descendente
+ * amarrado nela, como ".gd-streams-valor" dentro de ".gd-streams"). */
+function AutoFitValor({ as, texto, tamanhoMaximo, tamanhoMinimo, className, children }: {
+  as: "strong" | "div";
+  texto: string;
+  tamanhoMaximo: number;
+  tamanhoMinimo: number;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { ref, medidorRef, fontSize, coube } = useAutoFitFontSize(texto, tamanhoMaximo, tamanhoMinimo);
+  // Cast único pra driblar a união de tags do JSX — a tag real em tempo de
+  // execução é sempre a de `as`; `ref`/`medidorRef` só usam propriedades comuns a
+  // qualquer HTMLElement (clientWidth, scrollWidth, style, parentElement).
+  const Elemento = as as "div";
+  return <>
+    <Elemento ref={ref} className={className} style={{
+      fontSize, overflow: "hidden", whiteSpace: coube ? "nowrap" : undefined,
+    }}>{children}</Elemento>
+    {/* position: fixed (não absolute) de propósito: nenhum .gd-metric/.gd-balance/
+        célula de .gd-streams é `position: relative`, então um `absolute` aqui
+        escaparia até o ancestral posicionado mais próximo (`.gd-stage-wrap`, lá
+        em cima) e poderia, numa tela estreita, estourar a largura do documento
+        com uma caixa invisível. `fixed` sempre ancora no viewport, então o
+        -9999px garante que fica fora da área visível/rolável em qualquer caso. */}
+    <Elemento ref={medidorRef} className={className} aria-hidden="true" style={{
+      position: "fixed", visibility: "hidden", whiteSpace: "nowrap",
+      top: "-9999px", left: "-9999px", pointerEvents: "none",
+    }}>{texto}</Elemento>
   </>;
 }
 
@@ -964,19 +1263,25 @@ type MetricProps = {
   /** Número fictício mantido de propósito (sem equivalente real na ABE) — mostra o
    * badge "Dados de demonstração" para não ser confundido com dado real (DEC-0089). */
   demo?: boolean;
+  /** Dicionário ativo (item 7) — só passado em modo institucional, pra traduzir o
+   * badge `demo`. `undefined`/`null` mantém o texto original em inglês. */
+  t?: Dicionario | null;
 };
 
-/** Badge fixo "Dados de demonstração", reaproveitando a classe `gd-status` já existente. */
-function DemoBadge() {
-  return <span className="gd-status" data-state="ink"><i aria-hidden="true" />Dados de demonstração</span>;
+/** Badge fixo "Dados de demonstração", reaproveitando a classe `gd-status` já existente.
+ * `t` só é passado em modo institucional (item 7); fora dele mantém o texto original. */
+function DemoBadge({ t }: { t?: Dicionario | null } = {}) {
+  return <span className="gd-status" data-state="ink"><i aria-hidden="true" />{t?.dadosDemonstracao ?? "Dados de demonstração"}</span>;
 }
 
-function Metric({ title, icon, value, format, change, detail, tone, demo }: MetricProps) {
+function Metric({ title, icon, value, format, change, detail, tone, demo, t }: MetricProps) {
   const texto = formatCount[format ?? "number"](value);
   return <article className="gd-metric" data-tone={tone} data-gd-enter>
     <div className="gd-metric-head"><span>{title}</span><span className="gd-metric-icon" aria-hidden="true">{icon}</span></div>
-    <strong className="gd-metric-value" data-gd-size={classeTamanhoValor(texto)}><Counter value={value} format={format} /></strong>
-    {demo && <div style={{ marginBlockEnd: 4 }}><DemoBadge /></div>}
+    <AutoFitValor as="strong" className="gd-metric-value" texto={texto} tamanhoMaximo={TAMANHO_MAX_METRICA} tamanhoMinimo={TAMANHO_MIN_METRICA}>
+      <Counter value={value} format={format} />
+    </AutoFitValor>
+    {demo && <div style={{ marginBlockEnd: 4 }}><DemoBadge t={t} /></div>}
     <div className="gd-metric-caption">
       {change && <span className="gd-delta" data-attention={tone === "coral"}>
         {change.startsWith("−") ? <ArrowDownRight aria-hidden="true" /> : <ArrowUpRight aria-hidden="true" />}{change}
@@ -1013,7 +1318,7 @@ function somaDevolvidos(metricas: MetricasCarteira): number {
 /** Uma das 6 métricas reais do mapeamento (DEC-0088): mesmo card do `Metric`, mas com os
  * 4 estados obrigatórios do carregamento manual (ADR-0005) — pendente ("—"), carregando
  * (skeleton), erro (mensagem visível) e pronto (valor real, com a animação do `Metric`). */
-function MetricCarteira({ title, icon, value, format = "number", tone, estado, erro, detail }: {
+function MetricCarteira({ title, icon, value, format = "number", tone, estado, erro, detail, t }: {
   title: string;
   icon: ReactNode;
   value: number;
@@ -1022,28 +1327,31 @@ function MetricCarteira({ title, icon, value, format = "number", tone, estado, e
   estado: EstadoCarteira;
   erro?: string | null;
   detail?: string;
+  t?: Dicionario | null;
 }) {
   if (estado === "pronto") {
-    return <Metric title={title} icon={icon} value={value} format={format} tone={tone} detail={detail ?? "Carteira carregada"} />;
+    return <Metric title={title} icon={icon} value={value} format={format} tone={tone} detail={detail ?? (t?.carteiraCarregada ?? "Carteira carregada")} />;
   }
   if (estado === "carregando") {
+    const carregandoLabel = t?.carregandoCliente ?? "Carregando dados do cliente…";
+    const carregandoPrefixo = (t?.carregandoCurto ?? "Carregando").replace("…", "");
     return <article className="gd-metric" data-tone={tone} data-gd-enter>
       <div className="gd-metric-head"><span>{title}</span><span className="gd-metric-icon" aria-hidden="true">{icon}</span></div>
-      <span className="gd-skeleton gd-metric-skeleton-value" role="status" aria-label={`Carregando ${title}`} />
-      <div className="gd-metric-caption"><span>Carregando dados do cliente…</span></div>
+      <span className="gd-skeleton gd-metric-skeleton-value" role="status" aria-label={`${carregandoPrefixo} ${title}`} />
+      <div className="gd-metric-caption"><span>{carregandoLabel}</span></div>
     </article>;
   }
   if (estado === "erro") {
     return <article className="gd-metric" data-tone="coral" data-gd-enter>
       <div className="gd-metric-head"><span>{title}</span><span className="gd-metric-icon" aria-hidden="true">{icon}</span></div>
-      <strong className="gd-metric-value" style={{ fontSize: "15px" }}>Erro</strong>
-      <div className="gd-metric-caption"><span className="gd-metric-error" role="alert">{erro ?? "Falha ao carregar os dados do cliente."}</span></div>
+      <strong className="gd-metric-value" style={{ fontSize: "15px" }}>{t?.erroCurto ?? "Erro"}</strong>
+      <div className="gd-metric-caption"><span className="gd-metric-error" role="alert">{erro ?? (t?.falhaCarregarCliente ?? "Falha ao carregar os dados do cliente.")}</span></div>
     </article>;
   }
   return <article className="gd-metric" data-tone={tone} data-gd-enter>
     <div className="gd-metric-head"><span>{title}</span><span className="gd-metric-icon" aria-hidden="true">{icon}</span></div>
     <strong className="gd-metric-value">—</strong>
-    <div className="gd-metric-caption"><span>Carregue os dados do cliente</span></div>
+    <div className="gd-metric-caption"><span>{t?.carregueDados ?? "Carregue os dados do cliente"}</span></div>
   </article>;
 }
 
@@ -1053,7 +1361,7 @@ function Badge({ status }: { status: string }) {
   return <span className="gd-status" data-state={color}><i aria-hidden="true" />{status}</span>;
 }
 
-function Activity() {
+function Activity({ t }: { t: Dicionario | null }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("All statuses");
   const show = recentActivity.filter(item => [item.event, item.source, item.status].join(" ").toLowerCase().includes(query.trim().toLowerCase())
@@ -1061,17 +1369,17 @@ function Activity() {
 
   return <Panel title="Recent activity" className="gd-activity" action={
     <div className="gd-panel-actions">
-      <DemoBadge />
+      <DemoBadge t={t} />
       <div className="gd-table-tools">
-        <label className="gd-search"><Search aria-hidden="true" /><input type="search" placeholder="Search activity" aria-label="Search activity" value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <label className="gd-search"><Search aria-hidden="true" /><input type="search" placeholder={t?.placeholderBuscarAtividade ?? "Search activity"} aria-label={t?.ariaBuscarAtividade ?? "Search activity"} value={query} onChange={event => setQuery(event.target.value)} /></label>
         <label className="gd-filter"><Filter aria-hidden="true" /><select aria-label="Filter activity" value={status} onChange={event => setStatus(event.target.value)}>
-          {["All statuses", "Complete", "Needs review", "Scheduled", "Exceptions"].map(item => <option key={item}>{item}</option>)}
+          {["All statuses", "Complete", "Needs review", "Scheduled", "Exceptions"].map(item => <option key={item} value={item}>{item === "All statuses" ? (t?.todosOsStatus ?? item) : item}</option>)}
         </select></label>
       </div>
     </div>
   }>
     <div className="gd-table-scroll">
-      <table><thead><tr><th scope="col">Activity</th><th scope="col">Source</th><th scope="col">Status</th><th scope="col">Time</th></tr></thead>
+      <table><thead><tr><th scope="col">{t?.colAtividade ?? "Activity"}</th><th scope="col">{t?.colOrigem ?? "Source"}</th><th scope="col">{t?.colStatus ?? "Status"}</th><th scope="col">{t?.colHorario ?? "Time"}</th></tr></thead>
         <tbody>{show.map(item => <tr key={item.id}><td>{item.event}</td><td>{item.source}</td><td><Badge status={item.status} /></td><td>{item.time}</td></tr>)}</tbody>
       </table>
     </div>
@@ -1079,7 +1387,33 @@ function Activity() {
   </Panel>;
 }
 
-function CommandView({ period, open, carteira }: { period: Period; open: (view: View) => void; carteira?: GlassyDashboardProps["carteira"] }) {
+/** Layout padrão (12 colunas) dos 9 cards da Central de Comando institucional —
+ * aproxima o visual de hoje (`gd-command-grid`), sem precisar ser pixel-perfeito.
+ * Constante de MÓDULO (identidade estável entre renders de `CommandView`) de
+ * propósito: `GradeComando` usa `layoutPadrao` como dependência do efeito que lê
+ * o arranjo salvo do localStorage, e um array recriado a cada render faria esse
+ * efeito repetir a leitura à toa. minW/minH ficam em `itensComando` (ver
+ * `ItemGradeComando`), não aqui — são propriedade do CARD (tamanho mínimo
+ * legível), não da posição salva. */
+const LAYOUT_PADRAO_COMANDO: Layout = [
+  { i: "balance", x: 0, y: 0, w: 4, h: 10 },
+  { i: "valor-pago", x: 4, y: 0, w: 2, h: 5 },
+  { i: "subscribers", x: 6, y: 0, w: 2, h: 5 },
+  { i: "churn-rate", x: 4, y: 5, w: 2, h: 5 },
+  { i: "open-tickets", x: 6, y: 5, w: 2, h: 5 },
+  { i: "automation-activity", x: 8, y: 0, w: 4, h: 10 },
+  { i: "automation-capacity", x: 0, y: 10, w: 4, h: 4 },
+  { i: "approvals", x: 0, y: 14, w: 4, h: 5 },
+  { i: "recent-activity", x: 4, y: 10, w: 8, h: 9 },
+];
+
+function CommandView({ period, open, carteira, t, institucional }: {
+  period: Period;
+  open: (view: View) => void;
+  carteira?: GlassyDashboardProps["carteira"];
+  t: Dicionario | null;
+  institucional: boolean;
+}) {
   const stats = analytics[period];
   const estado = estadoCarteira(carteira);
   const metricas = carteira?.metricas ?? null;
@@ -1088,8 +1422,9 @@ function CommandView({ period, open, carteira }: { period: Period; open: (view: 
   const topPosicoes = metricas
     ? [...metricas.distribuicaoPorPosicao].sort((a, b) => b.valorSaldo - a.valorSaldo).slice(0, 3)
     : [];
-  return <div className="gd-command-grid">
-    <Panel title="Saldo devedor total" className="gd-balance">
+
+  const painelSaldo = (
+    <Panel title={t?.saldoDevedorTotal ?? "Saldo devedor total"} className="gd-balance">
       {estado === "carregando" ? (
         <div role="status" aria-label="Carregando saldo devedor total"><span className="gd-skeleton gd-balance-skeleton" aria-hidden="true" /></div>
       ) : estado === "erro" ? (
@@ -1097,53 +1432,92 @@ function CommandView({ period, open, carteira }: { period: Period; open: (view: 
       ) : estado === "pendente" ? (
         <div className="gd-balance-number">—</div>
       ) : (
-        <div className="gd-balance-number" data-gd-size={classeTamanhoValor(formatarMoeda(metricas!.valorTotalSaldoDevedor))}>
+        <AutoFitValor as="div" className="gd-balance-number" texto={formatarMoedaExibicao(metricas!.valorTotalSaldoDevedor)}
+          tamanhoMaximo={TAMANHO_MAX_SALDO} tamanhoMinimo={TAMANHO_MIN_SALDO}>
           <Counter value={metricas!.valorTotalSaldoDevedor} format="brl" />
-        </div>
+        </AutoFitValor>
       )}
       <div className="gd-balance-change"><span>
-        {estado === "pronto" ? "Carteira carregada" : estado === "carregando" ? "Carregando dados do cliente…" : estado === "erro" ? "Falha ao carregar os dados" : "Carregue os dados do cliente"}
+        {estado === "pronto" ? (t?.carteiraCarregada ?? "Carteira carregada")
+          : estado === "carregando" ? (t?.carregandoCliente ?? "Carregando dados do cliente…")
+          : estado === "erro" ? (t?.falhaCarregarDados ?? "Falha ao carregar os dados")
+          : (t?.carregueDados ?? "Carregue os dados do cliente")}
       </span></div>
       <div className="gd-balance-actions">
-        <button type="button" className="gd-primary" onClick={() => open("trends")}>View trends <ArrowUpRight aria-hidden="true" /></button>
-        <button type="button" className="gd-secondary" onClick={() => open("metrics")}>View metrics <ArrowRight aria-hidden="true" /></button>
+        <button type="button" className="gd-primary" onClick={() => open("trends")}>{t?.botaoVerTendencias ?? "View trends"} <ArrowUpRight aria-hidden="true" /></button>
+        <button type="button" className="gd-secondary" onClick={() => open("metrics")}>{t?.botaoVerMetricas ?? "View metrics"} <ArrowRight aria-hidden="true" /></button>
       </div>
-      <div className="gd-streams" aria-label="Por posição">
+      <div className="gd-streams" aria-label={t?.porPosicao ?? "Por posição"}>
         {estado === "pronto"
           ? (topPosicoes.length > 0
-            ? topPosicoes.map(item => <div key={item.posicao}><span>{item.posicao}</span><strong>{formatarMoeda(item.valorSaldo)}</strong></div>)
-            : <div><span>Sem dados de posição</span></div>)
-          : <div><span>{estado === "carregando" ? "Carregando…" : "Carregue os dados do cliente"}</span></div>}
+            ? topPosicoes.map(item => <div key={item.posicao}><span>{item.posicao}</span>
+                <AutoFitValor as="strong" className="gd-streams-valor" texto={formatarMoeda(item.valorSaldo)}
+                  tamanhoMaximo={TAMANHO_MAX_POSICAO} tamanhoMinimo={TAMANHO_MIN_POSICAO}>
+                  {formatarMoeda(item.valorSaldo)}
+                </AutoFitValor>
+              </div>)
+            : <div><span>{t?.semDadosPosicao ?? "Sem dados de posição"}</span></div>)
+          : <div><span>{estado === "carregando" ? (t?.carregandoCurto ?? "Carregando…") : (t?.carregueDados ?? "Carregue os dados do cliente")}</span></div>}
       </div>
     </Panel>
-    <div className="gd-summary">
-      <MetricCarteira title="Valor pago" icon={<CircleDollarSign />} format="brl" value={metricas?.valorTotalPago ?? 0} tone="teal" estado={estado} erro={carteira?.erro} />
-      <Metric title="Subscribers" icon={<Users />} value={stats.subscribers} change="+124" detail="this month" demo />
-      <Metric title="Churn rate" icon={<ArrowDownRight />} value={4.2} format="percent" change="+0.6%" tone="coral" demo />
-      <Metric title="Open tickets" icon={<ListChecks />} value={12} detail="9 resolved today" demo />
-    </div>
-    <Panel title="Automation activity" subtitle="Completed and sent to review · last 7 days" className="gd-command-chart" action={<DemoBadge />}>
+  );
+
+  const metricaValorPago = <MetricCarteira title={t?.valorPago ?? "Valor pago"} icon={<CircleDollarSign />} format="brl" value={metricas?.valorTotalPago ?? 0} tone="teal" estado={estado} erro={carteira?.erro} t={t} />;
+  const metricaSubscribers = <Metric title="Subscribers" icon={<Users />} value={stats.subscribers} change="+124" detail="this month" demo t={t} />;
+  const metricaChurnRate = <Metric title="Churn rate" icon={<ArrowDownRight />} value={4.2} format="percent" change="+0.6%" tone="coral" demo t={t} />;
+  const metricaOpenTickets = <Metric title="Open tickets" icon={<ListChecks />} value={12} detail="9 resolved today" demo t={t} />;
+
+  const painelAutomationActivity = (
+    <Panel title="Automation activity" subtitle="Completed and sent to review · last 7 days" className="gd-command-chart" action={<DemoBadge t={t} />}>
       <StackChart items={automationActivity.map(item => ({ label: item.label, lower: item.complete, upper: item.review }))}
         labels={["Complete", "Review"]} tones={["ink", "teal"]} format={number.format} title="Automation runs by day" />
     </Panel>
-    <div className="gd-command-side">
-      <Panel title="Automation capacity" className="gd-capacity" action={<DemoBadge />}>
-        <div className="gd-capacity-track" role="meter" aria-label="Monthly automation capacity" aria-valuenow={1284} aria-valuemin={0} aria-valuemax={2200}>
-          <span className="gd-fill" style={{ width: `${1284 / 2200 * 100}%` }} />
-        </div>
-        <div className="gd-capacity-label"><span><strong>1,284</strong> used</span><span>2,200 monthly runs</span></div>
-      </Panel>
-      <Panel title="Approvals" subtitle="Decisions that need an owner" className="gd-approvals" action={<DemoBadge />}>
-        <div className="gd-approval-content"><span className="gd-list-icon"><ShieldCheck aria-hidden="true" /></span>
-          <div><strong>Owner review</strong><small>Refunds and renewal campaigns</small></div>
-          <button type="button" className="gd-icon-button" aria-label="Open Premium Operations" onClick={() => open("operations")}><ArrowUpRight aria-hidden="true" /></button></div>
-      </Panel>
-    </div>
-    <Activity />
+  );
+
+  const painelAutomationCapacity = (
+    <Panel title="Automation capacity" className="gd-capacity" action={<DemoBadge t={t} />}>
+      <div className="gd-capacity-track" role="meter" aria-label="Monthly automation capacity" aria-valuenow={1284} aria-valuemin={0} aria-valuemax={2200}>
+        <span className="gd-fill" style={{ width: `${1284 / 2200 * 100}%` }} />
+      </div>
+      <div className="gd-capacity-label"><span><strong>1,284</strong> used</span><span>2,200 monthly runs</span></div>
+    </Panel>
+  );
+
+  const painelApprovals = (
+    <Panel title="Approvals" subtitle="Decisions that need an owner" className="gd-approvals" action={<DemoBadge t={t} />}>
+      <div className="gd-approval-content"><span className="gd-list-icon"><ShieldCheck aria-hidden="true" /></span>
+        <div><strong>Owner review</strong><small>Refunds and renewal campaigns</small></div>
+        <button type="button" className="gd-icon-button" aria-label="Open Premium Operations" onClick={() => open("operations")}><ArrowUpRight aria-hidden="true" /></button></div>
+    </Panel>
+  );
+
+  const painelRecentActivity = <Activity t={t} />;
+
+  if (institucional) {
+    const itensComando: ItemGradeComando[] = [
+      { id: "balance", node: painelSaldo, titulo: "Saldo devedor total", minW: 3, minH: 5 },
+      { id: "valor-pago", node: metricaValorPago, titulo: "Valor pago", minW: 2, minH: 3 },
+      { id: "subscribers", node: metricaSubscribers, titulo: "Subscribers", minW: 2, minH: 3 },
+      { id: "churn-rate", node: metricaChurnRate, titulo: "Churn rate", minW: 2, minH: 3 },
+      { id: "open-tickets", node: metricaOpenTickets, titulo: "Open tickets", minW: 2, minH: 3 },
+      { id: "automation-activity", node: painelAutomationActivity, titulo: "Automation activity", minW: 3, minH: 5 },
+      { id: "automation-capacity", node: painelAutomationCapacity, titulo: "Automation capacity", minW: 2, minH: 3 },
+      { id: "approvals", node: painelApprovals, titulo: "Approvals", minW: 2, minH: 3 },
+      { id: "recent-activity", node: painelRecentActivity, titulo: "Recent activity", minW: 3, minH: 5 },
+    ];
+    return <GradeComando items={itensComando} layoutPadrao={LAYOUT_PADRAO_COMANDO} />;
+  }
+
+  return <div className="gd-command-grid">
+    {painelSaldo}
+    <div className="gd-summary">{metricaValorPago}{metricaSubscribers}{metricaChurnRate}{metricaOpenTickets}</div>
+    {painelAutomationActivity}
+    <div className="gd-command-side">{painelAutomationCapacity}{painelApprovals}</div>
+    {painelRecentActivity}
   </div>;
 }
 
-function AnalyticsMetrics({ period, trend, carteira }: { period: Period; trend?: boolean; carteira?: GlassyDashboardProps["carteira"] }) {
+function AnalyticsMetrics({ period, trend, carteira, t }: { period: Period; trend?: boolean; carteira?: GlassyDashboardProps["carteira"]; t: Dicionario | null }) {
   const stats = analytics[period];
   const costTotal = Math.round(stats.costs.reduce((total, cost) => total + cost, 0) * 1000);
   const margin = (stats.revenue - costTotal) / stats.revenue * 100;
@@ -1153,37 +1527,38 @@ function AnalyticsMetrics({ period, trend, carteira }: { period: Period; trend?:
     {trend
       // Trends tab inteira fica fictícia (item 9 do mapeamento) — "Revenue" aqui usa o
       // mesmo dado de amostra de sempre.
-      ? <Metric title="Revenue" icon={<CircleDollarSign />} value={stats.revenue} format="compact" change={stats.revenueChange} tone="teal" demo />
+      ? <Metric title={t?.receitaMetrica ?? "Revenue"} icon={<CircleDollarSign />} value={stats.revenue} format="compact" change={stats.revenueChange} tone="teal" demo t={t} />
       // Metrics tab: "Revenue" vira real (item 5 do mapeamento).
-      : <MetricCarteira title="Revenue" icon={<CircleDollarSign />} format="brl" value={metricas?.valorTotalSaldoDevedor ?? 0} tone="teal" estado={estado} erro={carteira?.erro} />}
+      : <MetricCarteira title={t?.receitaMetrica ?? "Revenue"} icon={<CircleDollarSign />} format="brl" value={metricas?.valorTotalSaldoDevedor ?? 0} tone="teal" estado={estado} erro={carteira?.erro} t={t} />}
     {trend ? <>
-      <Metric title="Operating costs" icon={<ArrowDownRight />} value={costTotal} format="compact" detail="in this period" demo />
-      <Metric title="Net revenue" icon={<Box />} value={stats.revenue - costTotal} format="compact" detail="after operating costs" demo />
-      <Metric title="Operating margin" icon={<CircleDollarSign />} value={margin} format="percent" detail="of revenue" demo />
+      <Metric title="Operating costs" icon={<ArrowDownRight />} value={costTotal} format="compact" detail="in this period" demo t={t} />
+      <Metric title="Net revenue" icon={<Box />} value={stats.revenue - costTotal} format="compact" detail="after operating costs" demo t={t} />
+      <Metric title="Operating margin" icon={<CircleDollarSign />} value={margin} format="percent" detail="of revenue" demo t={t} />
     </> : <>
-      <MetricCarteira title="Títulos" icon={<ShoppingBag />} format="number" value={metricas?.totalTitulos ?? 0} estado={estado} erro={carteira?.erro} />
-      <Metric title="Visitors" icon={<Eye />} value={stats.visitors} change={stats.visitorChange} demo />
-      <MetricCarteira title="Devolvidos" icon={<ArrowDownRight />} format="number" value={metricas ? somaDevolvidos(metricas) : 0} estado={estado} erro={carteira?.erro} />
+      <MetricCarteira title={t?.titulosLabel ?? "Títulos"} icon={<ShoppingBag />} format="number" value={metricas?.totalTitulos ?? 0} estado={estado} erro={carteira?.erro} t={t} />
+      <Metric title={t?.visitantesMetrica ?? "Visitors"} icon={<Eye />} value={stats.visitors} change={stats.visitorChange} demo t={t} />
+      <MetricCarteira title={t?.devolvidos ?? "Devolvidos"} icon={<ArrowDownRight />} format="number" value={metricas ? somaDevolvidos(metricas) : 0} estado={estado} erro={carteira?.erro} t={t} />
     </>}
   </div>;
 }
 
-function AnalyticsView({ period, type, download, carteira }: {
+function AnalyticsView({ period, type, download, carteira, t }: {
   period: Period;
   type: "trends" | "metrics";
   download: () => void;
   carteira?: GlassyDashboardProps["carteira"];
+  t: Dicionario | null;
 }) {
   const stats = analytics[period];
   const trend = type === "trends";
   return <div className="gd-analytics">
-    <AnalyticsMetrics period={period} trend={trend} carteira={carteira} />
+    <AnalyticsMetrics period={period} trend={trend} carteira={carteira} t={t} />
     <div className="gd-analytics-grid">
       <Panel title={trend ? "Revenue vs operating costs" : "Revenue by device"}
         subtitle={trend ? "Compare revenue and costs across the selected period" : "Desktop and mobile revenue across the selected period"}
         action={trend
-          ? <div className="gd-panel-actions"><Legend entries={[{ label: "Revenue", tone: "coral" }, { label: "Costs", tone: "ink" }]} /><DemoBadge /></div>
-          : <DemoBadge />}>
+          ? <div className="gd-panel-actions"><Legend entries={[{ label: "Revenue", tone: "coral" }, { label: "Costs", tone: "ink" }]} /><DemoBadge t={t} /></div>
+          : <DemoBadge t={t} />}>
         {trend ? <RevenueChart labels={stats.axis} revenue={stats.collected} costs={stats.costs} />
           : <StackChart title="Revenue by device and date" labels={["Desktop", "Mobile"]} tones={["ink", "coral"]} format={usd}
             items={stats.axis.map((label, index) => {
@@ -1192,16 +1567,16 @@ function AnalyticsView({ period, type, download, carteira }: {
               return { label, lower, upper: sum - lower };
             })} />}
       </Panel>
-      <Panel title="Traffic by device" className="gd-device-panel" action={<DemoBadge />}>
+      <Panel title="Traffic by device" className="gd-device-panel" action={<DemoBadge t={t} />}>
         <DeviceChart mix={stats.devices} visitors={stats.visitors} />
       </Panel>
     </div>
-    {trend ? <Panel title="Reporting snapshot" className="gd-statement">
+    {trend ? <Panel title={t?.tituloResumoRelatorios ?? "Reporting snapshot"} className="gd-statement">
       <div className="gd-approval-content"><span className="gd-list-icon"><Clock3 aria-hidden="true" /></span>
-        <div><strong>Revenue and operating costs</strong><small>{period} · {stats.axis[0]} to {stats.axis.at(-1)}</small></div>
-        <button type="button" className="gd-icon-button" aria-label="Download revenue and expense CSV" onClick={download}><Download aria-hidden="true" /></button>
+        <div><strong>{t?.receitaECustos ?? "Revenue and operating costs"}</strong><small>{period} · {stats.axis[0]} to {stats.axis.at(-1)}</small></div>
+        <button type="button" className="gd-icon-button" aria-label={t?.ariaBaixarCsv ?? "Download revenue and expense CSV"} onClick={download}><Download aria-hidden="true" /></button>
       </div>
-    </Panel> : <Activity />}
+    </Panel> : <Activity t={t} />}
   </div>;
 }
 
@@ -1212,7 +1587,20 @@ const statusStyle: Record<WorkStatus, { icon: ReactNode; tone: "teal" | "coral" 
   "Exceptions": { icon: <TriangleAlert />, tone: "ink" },
 };
 
-function OperationsView({ work, inspect }: { work: WorkItem[]; inspect: (item: WorkItem) => void }) {
+/** Nome da lane do quadro Operations como CATEGORIA/estrutura do quadro (item 7) —
+ * nunca usado pro badge de status de um item individual, que fica sempre em inglês. */
+function laneLabel(lane: WorkStatus, t: Dicionario | null): string {
+  if (!t) return lane;
+  const mapa: Record<WorkStatus, string> = {
+    "Needs review": t.laneRevisao,
+    "Scheduled": t.laneAgendado,
+    "Running": t.laneExecucao,
+    "Exceptions": t.laneExcecoes,
+  };
+  return mapa[lane];
+}
+
+function OperationsView({ work, inspect, t }: { work: WorkItem[]; inspect: (item: WorkItem) => void; t: Dicionario | null }) {
   const [filter, setFilter] = useState<WorkStatus | "All lanes">("All lanes");
   const review = work.filter(item => item.status === "Needs review").length;
   const tools = new Set(work.map(item => item.tool)).size;
@@ -1224,16 +1612,16 @@ function OperationsView({ work, inspect }: { work: WorkItem[]; inspect: (item: W
       <Metric title="Needs approval" icon={<ListChecks />} value={review} detail="waiting for an owner" />
       <Metric title="Connected systems" icon={<ShieldCheck />} value={tools} detail="represented in the queue" />
     </div>
-    <Panel title="Active work board" subtitle="Track queued actions, approvals, and connector exceptions."
+    <Panel title={t?.tituloQuadroTrabalho ?? "Active work board"} subtitle={t?.subtituloQuadroTrabalho ?? "Track queued actions, approvals, and connector exceptions."}
       className="gd-board" action={<label className="gd-filter"><Filter aria-hidden="true" />
-        <select aria-label="Filter operations lanes" value={filter} onChange={event => setFilter(event.target.value as WorkStatus | "All lanes")}>
-          {["All lanes", ...workStatuses].map(status => <option key={status}>{status}</option>)}
+        <select aria-label={t?.ariaFiltrarColunas ?? "Filter operations lanes"} value={filter} onChange={event => setFilter(event.target.value as WorkStatus | "All lanes")}>
+          {(["All lanes", ...workStatuses] as (WorkStatus | "All lanes")[]).map(status => <option key={status} value={status}>{status === "All lanes" ? (t?.todasAsColunas ?? status) : laneLabel(status, t)}</option>)}
         </select></label>}>
       <div className="gd-lanes" data-filtered={filter !== "All lanes"}>
         {lanes.map(lane => {
           const items = work.filter(item => item.status === lane);
-          return <section className="gd-lane" key={lane} aria-label={lane}>
-            <header><i data-tone={statusStyle[lane].tone} aria-hidden="true">{statusStyle[lane].icon}</i><h3>{lane}</h3><span>{items.length}</span></header>
+          return <section className="gd-lane" key={lane} aria-label={laneLabel(lane, t)}>
+            <header><i data-tone={statusStyle[lane].tone} aria-hidden="true">{statusStyle[lane].icon}</i><h3>{laneLabel(lane, t)}</h3><span>{items.length}</span></header>
             {items.map(item => <button className="gd-work-item" type="button" onClick={() => inspect(item)} key={item.id}>
               <span className="gd-work-titlerow"><strong>{item.name}</strong><Ellipsis aria-hidden="true" /></span>
               <span className="gd-work-detail">{item.description}</span>
@@ -1270,6 +1658,20 @@ const views = [
   { id: "operations", label: "Premium Operations", short: "Operations", icon: BriefcaseBusiness, description: "Manage approvals, schedules, and exceptions across systems.", prompt: "Which actions are waiting for review?" },
 ] as const;
 
+type ViewTexto = { label: string; short: string; description: string; prompt: string };
+
+/** Nome/descrição/prompt de uma view traduzidos (item 7) — `t` nulo (modo demo,
+ * não institucional) devolve o texto original em inglês sem alteração. */
+function textoView(view: typeof views[number], t: Dicionario | null): ViewTexto {
+  if (!t) return { label: view.label, short: view.short, description: view.description, prompt: view.prompt };
+  switch (view.id) {
+    case "command": return { label: t.viewCommandLabel, short: t.viewCommandShort, description: t.viewCommandDescription, prompt: t.viewCommandPrompt };
+    case "trends": return { label: t.viewTrendsLabel, short: t.viewTrendsShort, description: t.viewTrendsDescription, prompt: t.viewTrendsPrompt };
+    case "metrics": return { label: t.viewMetricsLabel, short: t.viewMetricsShort, description: t.viewMetricsDescription, prompt: t.viewMetricsPrompt };
+    case "operations": return { label: t.viewOperationsLabel, short: t.viewOperationsShort, description: t.viewOperationsDescription, prompt: t.viewOperationsPrompt };
+  }
+}
+
 const routeOrder: View[] = views.map(view => view.id);
 
 function routeFromHash(): View {
@@ -1288,10 +1690,11 @@ function saveCsv(filename: string, rows: (string | number)[][]) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function Dock({ active, side = false, select }: {
+function Dock({ active, side = false, select, t }: {
   active: View;
   side?: boolean;
   select: (view: View) => void;
+  t: Dicionario | null;
 }) {
   const nav = useRef<HTMLElement>(null);
   const marker = useRef<HTMLSpanElement>(null);
@@ -1324,14 +1727,16 @@ function Dock({ active, side = false, select }: {
   return <nav ref={nav} className={side ? "gd-dock gd-dock-side" : "gd-dock gd-dock-bottom"}
     aria-label={side ? "Workspace shortcuts" : "Workspace views"}>
     <span ref={marker} className="gd-dock-indicator" aria-hidden="true" />
-    {views.map(({ id, label, short, icon: Icon }) => (
-      <a href={`#${id}`} key={id} aria-label={label} aria-current={active === id ? "page" : undefined} onClick={event => onSelect(event, id)}>
+    {views.map(view => {
+      const { label, short } = textoView(view, t);
+      const Icon = view.icon;
+      return <a href={`#${view.id}`} key={view.id} aria-label={label} aria-current={active === view.id ? "page" : undefined} onClick={event => onSelect(event, view.id)}>
         <Icon aria-hidden="true" />
         <span className="gd-dock-text" aria-hidden="true">{label}</span>
         <span className="gd-dock-short" aria-hidden="true">{short}</span>
         {side && <span className="gd-dock-tip" aria-hidden="true">{label}</span>}
-      </a>
-    ))}
+      </a>;
+    })}
   </nav>;
 }
 
@@ -1352,22 +1757,62 @@ function Dialog({ title, children, close }: { title: string; children: ReactNode
   </dialog>;
 }
 
-function QuickActions({ workspaceName, select, close }: { workspaceName: string; select: (view: View) => void; close: () => void }) {
+function QuickActions({ workspaceName, select, close, t }: { workspaceName: string; select: (view: View) => void; close: () => void; t: Dicionario | null }) {
   const [query, setQuery] = useState("");
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const results = views.filter(view => terms.every(term =>
-    `${view.label} ${view.description} ${view.prompt}`.toLowerCase().includes(term)));
-  return <Dialog title={"Search " + workspaceName} close={close}>
+  const textos = views.map(view => ({ view, texto: textoView(view, t) }));
+  const results = textos.filter(({ texto }) => terms.every(term =>
+    `${texto.label} ${texto.description} ${texto.prompt}`.toLowerCase().includes(term)));
+  return <Dialog title={t ? t.tituloBuscarDialog(workspaceName) : "Search " + workspaceName} close={close}>
     <label className="gd-search gd-command-input"><Search aria-hidden="true" />
-      <input type="search" aria-label="Find a dashboard view" placeholder="Find a view or report" value={query} onChange={event => setQuery(event.target.value)} />
+      <input type="search" aria-label={t?.ariaEncontrarView ?? "Find a dashboard view"} placeholder={t?.placeholderEncontrarView ?? "Find a view or report"} value={query} onChange={event => setQuery(event.target.value)} />
     </label>
     <div className="gd-quick-list">
-      {results.map(({ label, id, description, icon: Icon }) => <button key={id} type="button" onClick={() => { close(); select(id); }}>
-        <Icon aria-hidden="true" /><div><strong>{label}</strong><small>{description}</small></div><ChevronRight aria-hidden="true" />
+      {results.map(({ view, texto }) => <button key={view.id} type="button" onClick={() => { close(); select(view.id); }}>
+        <view.icon aria-hidden="true" /><div><strong>{texto.label}</strong><small>{texto.description}</small></div><ChevronRight aria-hidden="true" />
       </button>)}
       {results.length === 0 && <p className="gd-empty" role="status">No matching views.</p>}
     </div>
   </Dialog>;
+}
+
+const idiomaOpcoes: { id: Idioma; bandeira: string; nome: string }[] = [
+  { id: "pt", bandeira: "🇧🇷", nome: "Português" },
+  { id: "en", bandeira: "🇺🇸", nome: "English" },
+  { id: "es", bandeira: "🇪🇸", nome: "Español" },
+];
+
+/** Ícone de globo + menu pequeno (item 7) — só existe em modo institucional.
+ * Troca o idioma na hora (sem recarregar a página, pra não perder a carteira
+ * já carregada) e persiste a escolha em localStorage. */
+function SeletorIdioma({ idioma, ariaLabel, selecionar }: { idioma: Idioma; ariaLabel: string; selecionar: (idioma: Idioma) => void }) {
+  const [aberto, setAberto] = useState(false);
+  const container = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!aberto) return;
+    const aoClicarFora = (event: PointerEvent) => {
+      if (container.current && !container.current.contains(event.target as Node)) setAberto(false);
+    };
+    document.addEventListener("pointerdown", aoClicarFora);
+    return () => document.removeEventListener("pointerdown", aoClicarFora);
+  }, [aberto]);
+
+  return <div className="gd-lang" ref={container}>
+    <button type="button" className="gd-icon-button" aria-label={ariaLabel} aria-haspopup="menu" aria-expanded={aberto}
+      onClick={() => setAberto(valor => !valor)}>
+      <Globe aria-hidden="true" />
+    </button>
+    {aberto && <div className="gd-lang-menu" role="menu">
+      {idiomaOpcoes.map(opcao => (
+        <button type="button" key={opcao.id} role="menuitemradio" aria-checked={idioma === opcao.id}
+          className="gd-lang-item" data-active={idioma === opcao.id}
+          onClick={() => { selecionar(opcao.id); setAberto(false); }}>
+          <span aria-hidden="true">{opcao.bandeira}</span>{opcao.nome}
+        </button>
+      ))}
+    </div>}
+  </div>;
 }
 
 type Modal = "search" | "notifications" | { itemId: string } | null;
@@ -1382,15 +1827,39 @@ function GlassyDashboard({
   institucional = false,
   logoSrc,
   topBarExtra,
+  onThemeChange,
 }: GlassyDashboardProps = {}) {
   const [view, setView] = useState<View>(routeFromHash);
   const [active, setActive] = useState(view);
   const [period, setPeriod] = useState<Period>("30 days");
   const [theme, setTheme] = useState(initialTheme);
-  useEffect(() => setTheme(initialTheme), [initialTheme]);
+  // Dependência só em `initialTheme` de propósito: isto deve resincronizar quando
+  // o tema inicial muda de verdade, não quando `onThemeChange` for uma função nova
+  // a cada render do componente pai; o valor atual é avisado junto, de qualquer forma.
+  useEffect(() => {
+    setTheme(initialTheme);
+    onThemeChange?.(initialTheme);
+  }, [initialTheme]);
   const [modal, setModal] = useState<Modal>(null);
   const [work, setWork] = useState(initialWork);
   const [readNotices, setReadNotices] = useState(false);
+  // Seletor de idioma (item 7, só em modo institucional): pt-BR por padrão,
+  // escolha persistida em localStorage, sem precisar recarregar a página.
+  const [idioma, setIdioma] = useState<Idioma>("pt");
+  useEffect(() => {
+    if (!institucional) return;
+    try {
+      const salvo = localStorage.getItem(CHAVE_IDIOMA_LOCALSTORAGE);
+      if (salvo === "pt" || salvo === "en" || salvo === "es") setIdioma(salvo);
+    } catch {
+      // localStorage indisponível (ex. modo privado) — mantém o padrão pt.
+    }
+  }, [institucional]);
+  function selecionarIdioma(novo: Idioma) {
+    setIdioma(novo);
+    try { localStorage.setItem(CHAVE_IDIOMA_LOCALSTORAGE, novo); } catch { /* ignora */ }
+  }
+  const t = institucional ? dicionarios[idioma] : null;
   const root = useRef<HTMLDivElement>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -1465,6 +1934,7 @@ function GlassyDashboard({
   }, { scope: content, dependencies: [view, period, reduced], revertOnUpdate: true });
 
   const current = views.find(item => item.id === view)!;
+  const textoAtual = textoView(current, t);
   const workItem = typeof modal === "object" && modal ? work.find(item => item.id === modal.itemId) : undefined;
   const reviewCount = work.filter(item => item.status === "Needs review").length;
   const close = () => setModal(null);
@@ -1489,79 +1959,87 @@ function GlassyDashboard({
         <div className="gd-brand"><span className="gd-logo" aria-hidden="true">{logoSrc
           ? <img src={logoSrc} alt="" />
           : <svg viewBox="0 0 28 28" fill="none"><path d="m5 22 7.4-16h3.2L23 22h-4l-5-11.4L9 22H5Z" fill="currentColor"/><path d="M10 18h8l1.4 3h-10.8l1.4-3Z" fill="currentColor"/></svg>}</span>
-          <div><strong>{workspaceName}</strong><small>Workspace</small></div></div>
-        <button type="button" className="gd-ask" aria-label={"Search " + workspaceName + " views"} onClick={() => setModal("search")}>
-          <span className="gd-orb" aria-hidden="true" /><span className="gd-prompt" key={view}>{current.prompt}</span><Search aria-hidden="true" className="gd-ask-search" />
+          {/* Institucional (item 3): só o nome, sem o "Workspace" embaixo — fica
+              redundante agora que o nome já é "Dashboard Grupo ABE". Demo
+              (glassy-dashboard-demo.tsx) continua com as duas linhas de sempre. */}
+          <div><strong>{workspaceName}</strong>{!institucional && <small>Workspace</small>}</div></div>
+        <button type="button" className="gd-ask" aria-label={t ? t.ariaBuscarViews(workspaceName) : "Search " + workspaceName + " views"} onClick={() => setModal("search")}>
+          <span className="gd-orb" aria-hidden="true" /><span className="gd-prompt" key={view}>{textoAtual.prompt}</span><Search aria-hidden="true" className="gd-ask-search" />
         </button>
         <div className="gd-top-actions">
           {topBarExtra}
-          <button title={theme === "light" ? "Switch to dark theme" : "Switch to light theme"} type="button" className="gd-icon-button"
-            aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"} onClick={() => setTheme(theme === "light" ? "dark" : "light")}>
+          <button title={theme === "light" ? (t?.ariaTemaParaEscuro ?? "Switch to dark theme") : (t?.ariaTemaParaClaro ?? "Switch to light theme")} type="button" className="gd-icon-button"
+            aria-label={theme === "light" ? (t?.ariaTemaParaEscuro ?? "Switch to dark theme") : (t?.ariaTemaParaClaro ?? "Switch to light theme")} onClick={() => {
+              const novo = theme === "light" ? "dark" : "light";
+              setTheme(novo);
+              onThemeChange?.(novo);
+            }}>
             {theme === "light" ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}
           </button>
-          <button type="button" className="gd-icon-button gd-notices" aria-label="Notifications" onClick={() => { setReadNotices(true); setModal("notifications"); }}>
+          {institucional && <SeletorIdioma idioma={idioma} ariaLabel={t?.ariaIdioma ?? "Idioma"} selecionar={selecionarIdioma} />}
+          <button type="button" className="gd-icon-button gd-notices" aria-label={t?.ariaNotificacoes ?? "Notifications"} onClick={() => { setReadNotices(true); setModal("notifications"); }}>
             <Bell aria-hidden="true" />{!readNotices && reviewCount > 0 && <i aria-hidden="true" />}
           </button>
         </div>
       </header>
 
       <div className="gd-stage-wrap">
-        {!institucional && <Dock active={active} side select={selectView} />}
+        {!institucional && <Dock active={active} side select={selectView} t={t} />}
         <main className="gd-stage">
           <div className="gd-stage-scroll" ref={scrollArea}>
             <header className="gd-view-head">
               <div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                  <h1>{current.label}</h1>
-                  {view === "operations" && <DemoBadge />}
+                  <h1>{textoAtual.label}</h1>
+                  {view === "operations" && <DemoBadge t={t} />}
                 </div>
-                <p>{current.description}</p>
+                <p>{textoAtual.description}</p>
               </div>
               <div className="gd-view-actions">
                 {view !== "operations" && <div className="gd-period" role="group" aria-label="Reporting period">
-                  {periods.map(item => <button type="button" key={item} aria-pressed={item === period} onClick={() => setPeriod(item)}>{item}</button>)}
+                  {periods.map(item => <button type="button" key={item} aria-pressed={item === period} onClick={() => setPeriod(item)}>{periodoLabel(item, t)}</button>)}
                 </div>}
                 {(view === "operations" || view === "trends") && <button type="button" className="gd-primary gd-export" onClick={view === "operations" ? downloadWork : downloadReport}>
-                  <ArrowDownToLine aria-hidden="true" />Export CSV
+                  <ArrowDownToLine aria-hidden="true" />{t?.botaoExportarCsv ?? "Export CSV"}
                 </button>}
               </div>
             </header>
             <div className="gd-content" ref={content} key={view} data-view={view}>
-              {view === "command" && <CommandView period={period} open={selectView} carteira={carteira} />}
-              {(view === "trends" || view === "metrics") && <AnalyticsView period={period} type={view} download={downloadReport} carteira={carteira} />}
-              {view === "operations" && <OperationsView work={work} inspect={inspect} />}
+              {view === "command" && <CommandView period={period} open={selectView} carteira={carteira} t={t} institucional={institucional} />}
+              {(view === "trends" || view === "metrics") && <AnalyticsView period={period} type={view} download={downloadReport} carteira={carteira} t={t} />}
+              {view === "operations" && <OperationsView work={work} inspect={inspect} t={t} />}
             </div>
           </div>
         </main>
-        <Dock active={active} select={selectView} />
+        <Dock active={active} select={selectView} t={t} />
       </div>
       {!institucional && <footer className="gd-footer"><span>Sample workspace</span>{backgroundCredit &&
         <a href={backgroundCredit.href} target="_blank" rel="noreferrer">{backgroundCredit.label}<ArrowUpRight aria-hidden="true" /></a>}
       </footer>}
     </div>
 
-    {modal === "search" && <QuickActions workspaceName={workspaceName} select={selectView} close={close} />}
-    {modal === "notifications" && <Dialog title="Notifications" close={close}>
+    {modal === "search" && <QuickActions workspaceName={workspaceName} select={selectView} close={close} t={t} />}
+    {modal === "notifications" && <Dialog title={t?.tituloNotificacoes ?? "Notifications"} close={close}>
       <div className="gd-quick-list">
         {work.filter(item => item.status === "Needs review").map(item => <button type="button" key={item.id}
           onClick={() => { selectView("operations"); inspect(item); }}>
           <Bell aria-hidden="true" /><div><strong>{item.name}</strong><small>{item.description}</small></div><ArrowRight aria-hidden="true" />
         </button>)}
-        {reviewCount === 0 && <p className="gd-empty">You're all caught up.</p>}
+        {reviewCount === 0 && <p className="gd-empty">{t?.tudoEmDia ?? "You're all caught up."}</p>}
       </div>
     </Dialog>}
     {workItem && <Dialog key={workItem.id} title={workItem.name} close={close}>
       <Badge status={workItem.status} />
       <p className="gd-work-dialog-description">{workItem.description}</p>
       <dl className="gd-work-facts">
-        <div><dt>System</dt><dd>{workItem.tool}</dd></div>
-        <div><dt>Owner</dt><dd>{workItem.owner}</dd></div>
-        <div><dt>Reference</dt><dd>{workItem.id}</dd></div>
+        <div><dt>{t?.fatoSistema ?? "System"}</dt><dd>{workItem.tool}</dd></div>
+        <div><dt>{t?.fatoResponsavel ?? "Owner"}</dt><dd>{workItem.owner}</dd></div>
+        <div><dt>{t?.fatoReferencia ?? "Reference"}</dt><dd>{workItem.id}</dd></div>
       </dl>
       {workItem.status === "Needs review" && <button type="button" className="gd-primary" onClick={() => {
         setWork(items => items.map(item => item.id === workItem.id ? { ...item, status: "Scheduled" } : item));
         close();
-      }}>Mark reviewed <Command aria-hidden="true" /></button>}
+      }}>{t?.marcarRevisado ?? "Mark reviewed"} <Command aria-hidden="true" /></button>}
     </Dialog>}
   </div>;
 }

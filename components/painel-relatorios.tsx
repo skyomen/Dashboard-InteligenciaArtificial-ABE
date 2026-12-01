@@ -16,20 +16,18 @@ function useTemaDoWorkspace() {
   const [escuro, setEscuro] = useState(false);
   useEffect(() => {
     const html = document.documentElement;
-    const preferido = matchMedia('(prefers-color-scheme: dark)');
     const atualizar = () => {
       if (html.classList.contains('dark') || html.dataset.theme === 'dark') setEscuro(true);
       else if (html.classList.contains('light') || html.dataset.theme === 'light') setEscuro(false);
-      else setEscuro(preferido.matches);
+      // Sem classe/atributo explícito: padrão SEMPRE claro, nunca a preferência do
+      // sistema (antes caía em matchMedia('prefers-color-scheme: dark'), o que abria
+      // o dashboard escuro se o SO do usuário estivesse em modo escuro).
+      else setEscuro(false);
     };
     const observador = new MutationObserver(atualizar);
     observador.observe(html, { attributes: true, attributeFilter: ['class', 'data-theme'] });
-    preferido.addEventListener('change', atualizar);
     atualizar();
-    return () => {
-      observador.disconnect();
-      preferido.removeEventListener('change', atualizar);
-    };
+    return () => observador.disconnect();
   }, []);
   return escuro;
 }
@@ -38,6 +36,14 @@ export function PainelRelatorios() {
   const [resultadoCarteira, setResultadoCarteira] = useState<ResultadoCarteiraApi | null>(null);
   const [carregandoCarteira, setCarregandoCarteira] = useState(false);
   const temaEscuro = useTemaDoWorkspace();
+
+  // O `GlassyDashboard` é o único controle de tema desta página (não existe outro
+  // switcher que grave a classe `dark`/cookie `theme`) — sem repassar pro `<html>`,
+  // o `<body>` (e a faixa do `pb-24` abaixo do dashboard, fora do `.gd-app`) ficam
+  // presos no tema claro mesmo com o usuário vendo o dashboard escuro.
+  function aoMudarTemaDashboard(tema: 'light' | 'dark') {
+    document.documentElement.classList.toggle('dark', tema === 'dark');
+  }
 
   // Delphi é a fonte usada para o cliente de teste fixo (LUPO, 8427); `web`
   // fica de reserva para quando o código vier de um cliente só-ABEWEB.
@@ -62,12 +68,21 @@ export function PainelRelatorios() {
       : undefined;
 
   return (
-    // `pb-24` reserva espaço pro botão flutuante do assistente (`position: fixed`),
-    // que senão sobrepõe o fim do conteúdo ao rolar — mesmo motivo de antes.
-    <div className="flex min-h-dvh flex-col gap-4 bg-background p-4 pb-24 sm:p-6 sm:pb-24">
+    // Sem `bg-background`/padding aqui: qualquer margem neste wrapper (inclusive um
+    // `pb-24` que existiu antes) fica FORA do fundo institucional do
+    // `GlassyDashboard` (que só pinta dentro de `.gd-app`) e aparece como uma faixa
+    // com o fundo puro da página por baixo — era a "borda" no tema escuro de uma
+    // correção anterior, e depois a faixa de baixo que sobrou mesmo após tirar o
+    // padding geral. O próprio `.gd-surround` (modo institucional) já reserva
+    // espaço embaixo pra barra de navegação fixa (`padding-block-end: calc(88px +
+    // safe-area)`), e essa mesma reserva também cobre o botão flutuante do
+    // assistente, que é `position: fixed` e não participa do fluxo — não precisa
+    // de padding nenhum aqui fora.
+    <div className="flex min-h-dvh flex-col">
       <GlassyDashboard
-        workspaceName="ABE"
+        workspaceName="Dashboard Grupo ABE"
         initialTheme={temaEscuro ? 'dark' : 'light'}
+        onThemeChange={aoMudarTemaDashboard}
         institucional
         logoSrc="/brand/grupo-abe-logo.png"
         // Botão de carregamento 100% manual (ADR-0005) — nunca em useEffect. Fica

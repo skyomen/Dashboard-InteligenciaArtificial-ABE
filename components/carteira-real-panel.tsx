@@ -53,7 +53,12 @@ export function CarteiraRealPanel({
       data-testid="botao-carregar-carteira"
       onClick={() => void carregar()}
       disabled={carregando}
-      className="inline-flex flex-none items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+      // Classe do próprio `GlassyDashboard` (ver `.gd-carteira-botao` em
+      // `glassy-dashboard.tsx`), não do design system geral do app: este botão vive
+      // dentro de `.gd-top-actions`, que tem seu próprio sistema de cor (`--gd-*`).
+      // Usar classes Tailwind (`hover:bg-muted`, `border-border` etc.) misturava
+      // tokens que não mudam juntos entre os temas e sumia o contraste no escuro.
+      className="gd-carteira-botao"
     >
       {carregando ? (
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
