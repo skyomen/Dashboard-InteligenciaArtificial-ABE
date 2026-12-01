@@ -34,6 +34,16 @@ export interface GlassyDashboardProps {
     carregando: boolean;
     erro?: string | null;
   };
+  /** Liga a aparência institucional do Grupo ABE (uso real em `painel-relatorios.tsx`):
+   * sem foto de fundo, sem cartão/moldura externa, sem scroll interno, sem o segundo
+   * menu de navegação lateral, paleta azul/dourada da marca. `false`/ausente preserva o
+   * visual original do componente (usado pelo demo em `glassy-dashboard-demo.tsx`). */
+  institucional?: boolean;
+  /** Logo oficial exibida dentro do círculo `.gd-logo`, no lugar do ícone SVG padrão. */
+  logoSrc?: string;
+  /** Conteúdo extra renderizado dentro de `.gd-top-actions`, antes dos botões de
+   * tema/notificação (ex.: o botão "Carregar dados do cliente" em `painel-relatorios.tsx`). */
+  topBarExtra?: ReactNode;
 }
 
 const studioPhoto = "https://cdn.21st.dev/assets/mirror/ea/ea9270b3b7246283219ac52fa77a1213e9d1efb285d76348d3620609ba6cefa7.jpg";
@@ -72,7 +82,7 @@ const dashboardStyles = `
   position: relative;
   isolation: isolate;
   min-block-size: 100svh;
-  background: #ab8e76;
+  background: #d2bda4;
   color: var(--gd-ink);
   color-scheme: light;
   font-family: "Manrope Variable", Manrope, system-ui, sans-serif;
@@ -110,6 +120,18 @@ const dashboardStyles = `
   background: #40322b;
   color-scheme: dark;
 }
+.gd-app[data-bg="institucional"] {
+  background:
+    radial-gradient(ellipse at 15% -10%, hsl(220 71% 30% / 6%), transparent 55%),
+    radial-gradient(ellipse at 85% 110%, hsl(41 50% 37% / 5%), transparent 55%),
+    hsl(216 33% 97%);
+}
+.gd-app[data-bg="institucional"][data-theme="dark"] {
+  background:
+    radial-gradient(ellipse at 15% -10%, hsl(217 62% 60% / 10%), transparent 55%),
+    radial-gradient(ellipse at 85% 110%, hsl(41 52% 58% / 8%), transparent 55%),
+    hsl(222 44% 8%);
+}
 
 .gd-app *, .gd-app *::before, .gd-app *::after { box-sizing: border-box; }
 .gd-app :where(button, input, select) { color: inherit; font: inherit; }
@@ -131,7 +153,7 @@ const dashboardStyles = `
 .gd-background {
   object-fit: cover;
   object-position: center 60%;
-  filter: sepia(.22) saturate(.78) brightness(.86);
+  filter: sepia(.22) saturate(.78) brightness(1.05);
 }
 .gd-app::before {
   content: "";
@@ -140,10 +162,15 @@ const dashboardStyles = `
     linear-gradient(0deg, rgb(53 33 25 / 34%), transparent 58%);
 }
 .gd-app[data-theme="dark"] .gd-background { filter: sepia(.15) saturate(.75) brightness(.61); }
+.gd-app[data-bg="institucional"]::before { display: none; }
 .gd-surround {
   inline-size: min(calc(100% - 100px), 1380px);
   margin-inline: auto;
   padding-block: 24px 8px;
+}
+.gd-app[data-bg="institucional"] .gd-surround {
+  inline-size: calc(100% - 32px);
+  padding-block: 16px calc(88px + env(safe-area-inset-bottom));
 }
 .gd-top, .gd-dock {
   border: 1px solid var(--gd-rim);
@@ -169,6 +196,7 @@ const dashboardStyles = `
   box-shadow: inset 0 0 0 1px var(--gd-gloss), 0 2px 7px rgb(var(--gd-dark-shadow) / 12%);
 }
 .gd-logo svg { width: 22px; height: 22px; }
+.gd-logo img { width: 29px; height: 29px; object-fit: contain; border-radius: 50%; }
 .gd-brand strong { display: block; font-size: 12px; letter-spacing: .17em; line-height: 1.1; font-weight: 850; }
 .gd-brand small { display: block; margin-block-start: 3px; font-size: 10px; color: var(--gd-muted); }
 .gd-ask {
@@ -229,6 +257,14 @@ const dashboardStyles = `
   backdrop-filter: blur(var(--gd-panel-frost, 12px)) saturate(1.24);
   -webkit-backdrop-filter: blur(var(--gd-panel-frost, 12px)) saturate(1.24);
 }
+.gd-app[data-bg="institucional"] .gd-stage {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 .gd-stage-scroll {
   block-size: max(605px, min(865px, calc(100svh - 165px)));
   overflow: auto;
@@ -237,6 +273,10 @@ const dashboardStyles = `
   scrollbar-color: var(--gd-line) transparent;
   border-radius: inherit;
   padding: clamp(19px, 2.15vw, 35px) clamp(25px, 3.2vw, 49px) 41px;
+}
+.gd-app[data-bg="institucional"] .gd-stage-scroll {
+  block-size: auto;
+  overflow: visible;
 }
 .gd-view-head {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 22px;
@@ -484,6 +524,23 @@ const dashboardStyles = `
 }
 .gd-dock-side { flex-direction: column; left: -24px; top: clamp(66px, 16vh, 153px); }
 .gd-dock-bottom { left: 50%; bottom: -24px; translate: -50% 0; }
+/* Institucional (único menu, sempre visível): vira uma barra fixa de verdade em
+   qualquer largura, em vez do left: 50% / bottom: -24px flutuante acima, que só
+   fica position: fixed abaixo de 760px (ver media query mais abaixo) e nessa
+   largura sobrepõe a borda do .gd-stage. Mantém o formato de pílula centralizada
+   (em vez de esticar de ponta a ponta) via inset-inline + margin-inline:auto. */
+.gd-app[data-bg="institucional"] .gd-dock-bottom {
+  position: fixed;
+  left: auto;
+  bottom: auto;
+  translate: none;
+  inset-inline: 0;
+  inset-block-end: max(16px, env(safe-area-inset-bottom));
+  inline-size: fit-content;
+  margin-inline: auto;
+  justify-content: center;
+  z-index: 20;
+}
 .gd-dock a {
   z-index: 1; position: relative; display: flex; gap: 6px; justify-content: center; align-items: center;
   min-inline-size: 44px; min-block-size: 44px; padding: 0 13px; border-radius: 999px;
@@ -555,6 +612,10 @@ const dashboardStyles = `
   .gd-ask { grid-area: 2 / 1 / 3 / -1; min-block-size: 41px; }
   .gd-top-actions { grid-area: 1 / 2; }
   .gd-top-actions .gd-icon-button { width: 41px; min-inline-size: 41px; min-block-size: 41px; }
+  /* Institucional: o botão "Carregar dados do cliente" (topBarExtra) deixa .gd-top-actions
+     largo demais para a coluna "auto" ao lado da marca nessa largura, espremendo
+     "ABE / Workspace". Empurra as ações pra uma linha própria, abaixo da busca. */
+  .gd-app[data-bg="institucional"] .gd-top-actions { grid-area: 3 / 1 / 4 / -1; }
   .gd-stage { border-radius: 23px; }
   .gd-stage-scroll { block-size: auto; padding: 15px 13px 17px; overflow: visible; }
   .gd-view-head { align-items: flex-start; flex-direction: column; gap: 10px; margin-bottom: 14px; }
@@ -1318,6 +1379,9 @@ function GlassyDashboard({
   panelFrost = 12,
   initialTheme = "light",
   carteira,
+  institucional = false,
+  logoSrc,
+  topBarExtra,
 }: GlassyDashboardProps = {}) {
   const [view, setView] = useState<View>(routeFromHash);
   const [active, setActive] = useState(view);
@@ -1417,17 +1481,20 @@ function GlassyDashboard({
     ...work.map(item => [item.id, item.name, item.tool, item.owner, item.status, item.timestamp]),
   ]);
 
-  return <div className="gd-app" data-theme={theme} ref={root} style={{ "--gd-panel-frost": Math.max(0, Math.min(36, panelFrost)) + "px" } as CSSProperties}>
+  return <div className="gd-app" data-theme={theme} data-bg={institucional ? "institucional" : undefined} ref={root} style={{ "--gd-panel-frost": Math.max(0, Math.min(36, panelFrost)) + "px" } as CSSProperties}>
     <style>{dashboardStyles}</style>
-    <img className="gd-background" src={backgroundImage} alt="" aria-hidden="true" fetchPriority="high" />
+    {!institucional && <img className="gd-background" src={backgroundImage} alt="" aria-hidden="true" fetchPriority="high" />}
     <div className="gd-surround">
       <header className="gd-top">
-        <div className="gd-brand"><span className="gd-logo" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="m5 22 7.4-16h3.2L23 22h-4l-5-11.4L9 22H5Z" fill="currentColor"/><path d="M10 18h8l1.4 3h-10.8l1.4-3Z" fill="currentColor"/></svg></span>
+        <div className="gd-brand"><span className="gd-logo" aria-hidden="true">{logoSrc
+          ? <img src={logoSrc} alt="" />
+          : <svg viewBox="0 0 28 28" fill="none"><path d="m5 22 7.4-16h3.2L23 22h-4l-5-11.4L9 22H5Z" fill="currentColor"/><path d="M10 18h8l1.4 3h-10.8l1.4-3Z" fill="currentColor"/></svg>}</span>
           <div><strong>{workspaceName}</strong><small>Workspace</small></div></div>
         <button type="button" className="gd-ask" aria-label={"Search " + workspaceName + " views"} onClick={() => setModal("search")}>
           <span className="gd-orb" aria-hidden="true" /><span className="gd-prompt" key={view}>{current.prompt}</span><Search aria-hidden="true" className="gd-ask-search" />
         </button>
         <div className="gd-top-actions">
+          {topBarExtra}
           <button title={theme === "light" ? "Switch to dark theme" : "Switch to light theme"} type="button" className="gd-icon-button"
             aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"} onClick={() => setTheme(theme === "light" ? "dark" : "light")}>
             {theme === "light" ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}
@@ -1439,7 +1506,7 @@ function GlassyDashboard({
       </header>
 
       <div className="gd-stage-wrap">
-        <Dock active={active} side select={selectView} />
+        {!institucional && <Dock active={active} side select={selectView} />}
         <main className="gd-stage">
           <div className="gd-stage-scroll" ref={scrollArea}>
             <header className="gd-view-head">
@@ -1468,9 +1535,9 @@ function GlassyDashboard({
         </main>
         <Dock active={active} select={selectView} />
       </div>
-      <footer className="gd-footer"><span>Sample workspace</span>{backgroundCredit &&
+      {!institucional && <footer className="gd-footer"><span>Sample workspace</span>{backgroundCredit &&
         <a href={backgroundCredit.href} target="_blank" rel="noreferrer">{backgroundCredit.label}<ArrowUpRight aria-hidden="true" /></a>}
-      </footer>
+      </footer>}
     </div>
 
     {modal === "search" && <QuickActions workspaceName={workspaceName} select={selectView} close={close} />}

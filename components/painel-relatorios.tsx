@@ -65,13 +65,15 @@ export function PainelRelatorios() {
     // `pb-24` reserva espaço pro botão flutuante do assistente (`position: fixed`),
     // que senão sobrepõe o fim do conteúdo ao rolar — mesmo motivo de antes.
     <div className="flex min-h-dvh flex-col gap-4 bg-background p-4 pb-24 sm:p-6 sm:pb-24">
-      {/* Botão de carregamento 100% manual (ADR-0005) — nunca em useEffect. Fica
-          acima do dashboard para ficar visível antes de qualquer KPI real. */}
-      <CarteiraRealPanel onCarregando={setCarregandoCarteira} onResultado={setResultadoCarteira} />
-
       <GlassyDashboard
         workspaceName="ABE"
         initialTheme={temaEscuro ? 'dark' : 'light'}
+        institucional
+        logoSrc="/brand/grupo-abe-logo.png"
+        // Botão de carregamento 100% manual (ADR-0005) — nunca em useEffect. Fica
+        // dentro da barra superior do dashboard (gd-top-actions) em vez de solto
+        // na página.
+        topBarExtra={<CarteiraRealPanel onCarregando={setCarregandoCarteira} onResultado={setResultadoCarteira} />}
         carteira={{
           metricas: metricasCarteira,
           carregando: carregandoCarteira,
