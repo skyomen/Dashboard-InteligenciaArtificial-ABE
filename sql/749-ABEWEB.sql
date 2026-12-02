@@ -3,8 +3,13 @@
 -- (ver lib/server/carteira-cliente.ts, DEC-0088) — por isso NÃO é declarado aqui:
 -- declará-lo de novo colidiria com o parâmetro já definido pelo driver `mssql`
 -- ("Msg 134: variable name has already been declared").
-DECLARE @DataInicial VARCHAR(10) = '01/01/2026'; -- (2) Informe a Data Inicial (formato DD/MM/AAAA)
-DECLARE @DataFinal VARCHAR(10) = '31/12/2026'; -- (3) Informe a Data Final (formato DD/MM/AAAA)
+-- Janela rolante de 1 ano a partir de hoje (sempre filtrando por DataAbertura,
+-- igual já era) — antes vinha fixo no ano calendário corrente (01/01-31/12),
+-- ficando desatualizado a cada virada de ano; trocado pra CONVERT+DATEADD em
+-- vez de outra data fixa pra nao precisar editar isto de novo no futuro
+-- (pedido do usuario em 2026-12-02).
+DECLARE @DataInicial VARCHAR(10) = CONVERT(VARCHAR(10), DATEADD(YEAR, -1, GETDATE()), 103); -- (2) Data Inicial: 1 ano atrás de hoje
+DECLARE @DataFinal VARCHAR(10) = CONVERT(VARCHAR(10), GETDATE(), 103); -- (3) Data Final: hoje
 DECLARE @pageNumber INT = 0; -- Informe o número da página (OFFSET)
 DECLARE @pageSize INT = 50; -- Informe a quantidade de registros por página
 

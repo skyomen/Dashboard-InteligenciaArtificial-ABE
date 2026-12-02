@@ -3,7 +3,13 @@
 -- declará-lo de novo colidiria com o parâmetro já definido pelo driver `mssql`
 -- ("Msg 134: variable name has already been declared").
 
-DECLARE @DataInicial DATE = CONVERT(DATE, '01/01/2015', 103);
+-- Janela de DataAbertura (DEC-0091, supera DEC-0090): data inicial FIXA em
+-- 01/01/2023 ate a data atual. Regra do usuario pra manutencao futura: ao
+-- entrar em 2027, trocar @DataInicial pra 01/01/2024; ao entrar em 2028,
+-- trocar pra 01/01/2025; e assim por diante (sempre o dia 1/1 de 3 anos antes
+-- do ano corrente) - so para esta consulta Delphi (unica usada para o cliente
+-- de teste LUPO/8427; a consulta ABEWEB nao e chamada para ele).
+DECLARE @DataInicial DATE = CONVERT(DATE, '01/01/2023', 103);
 DECLARE @DataFinal   DATE = CAST(GETDATE() AS DATE);
 
 -- ==========================================================

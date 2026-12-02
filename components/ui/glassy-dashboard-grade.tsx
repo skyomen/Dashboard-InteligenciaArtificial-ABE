@@ -1,9 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { animate, motion, useMotionValue, type MotionStyle, type Transition } from 'framer-motion';
 import {
-  calcGridCellDimensions,
   calcGridItemPosition,
   calcGridItemWHPx,
   calcWH,
@@ -13,6 +12,7 @@ import {
   moveElement,
   verticalCompactor,
   type Layout,
+  type LayoutItem,
   type PositionParams,
 } from 'react-grid-layout/core';
 import { Maximize2, Pencil } from 'lucide-react';
@@ -53,11 +53,10 @@ const COLUNAS_GRID_COMANDO = 12;
 const ALTURA_LINHA_GRID_COMANDO = 4;
 const MARGEM_GRID_COMANDO: readonly [number, number] = [12, 12];
 
-/** Linhas extras mostradas na grade de fundo, abaixo do último card, só durante
- * a edição — respiro visual pra sinalizar que dá pra arrastar um card pra baixo
- * do conteúdo atual. Decisão de implementação (não especificada à risca no
- * pedido), sem efeito funcional: some ao sair do modo de edição. */
-const LINHAS_EXTRA_GRADE_FUNDO = 2;
+/** Linhas extras de espaço reservado abaixo do último card, só durante a
+ * edição — dá espaço pra arrastar um card pra baixo do conteúdo atual, mesmo
+ * sem nenhuma grade visível marcando isso. Some ao sair do modo de edição. */
+const LINHAS_EXTRA_RESERVA_EDICAO = 2;
 
 /** Distância mínima (px) que o ponteiro precisa percorrer antes de um
  * `pointerdown` no corpo do card virar de fato um arrasto — decisão de
@@ -113,15 +112,112 @@ const PASSO_RESIZE_POR_TECLA: Record<string, readonly [number, number]> = {
   ArrowDown: [0, 1],
 };
 
-/** Nudge por teclado (mover): clamp dentro dos limites da grade E então passa
- * pela MESMA colisão/compactação (`moveElement` + `verticalCompactor.compact`)
- * usada no arrasto por ponteiro (`atualizarCandidatoArrasto`) — achado em
- * verificação ao vivo (não só lendo o código): um clamp "simples" sem isso
- * deixava a seta empurrar um card por cima de outro vizinho sempre que as
- * colunas dos dois se tocassem numa linha em comum (reproduzível movendo
- * "Churn rate" uma célula pra direita), produzindo sobreposição visível e
- * persistida no localStorage. Mover por teclado precisa da mesma segurança
- * contra sobreposição que mover por ponteiro já tem. */
+/** Fecha todo e qualquer "buraco" (região sem nenhum card) que sobrar no
+ * layout, incluindo o tipo que a compactação vertical simples NÃO resolve:
+ * quando um item LARGO (ex. "Recent activity", que cruza várias colunas)
+ * precisa começar numa altura comum a todas as colunas que ele cruza, mas
+ * essas colunas têm cards de alturas diferentes acima dele, não existe
+ * fisicamente outro card do tamanho certo pra "subir" pro espaço vazio —
+ * reposicionar sozinho não fecha esse vão. A única forma de garantir zero
+ * buraco sempre (decisão confirmada com o usuário via grill me, depois de uma
+ * correção anterior deixar exatamente esse tipo de vão visível entre colunas
+ * de alturas diferentes) é ESTICAR — nunca encolher, nunca cortar conteúdo —
+ * o card mais curto de cada coluna envolvida até bater na borda do mais alto,
+ * antes do item largo começar.
+ *
+ * Processa os itens em ordem de leitura (y crescente, depois x): pra cada um,
+ * calcula o "andar" mais alto entre as colunas que ele cruza (o que uma
+ * compactação vertical comum já faria) e, se alguma dessas colunas estiver
+ * mais baixa que esse andar, estica o item que hoje termina ali até alcançá-lo.
+ *
+ * IMPORTANTE — só chamar isto UMA VEZ, no COMMIT final de um gesto (soltar o
+ * ponteiro, ou cada tecla já é um commit discreto), nunca a cada `pointermove`
+ * durante um arrasto/resize ainda em andamento. Achado ao vivo (não só lendo o
+ * código): um card cujo span de colunas cruza DUAS "zonas" ao mesmo tempo (ex.
+ * arrastado pra uma posição que bate em colunas de duas pilhas diferentes)
+ * pode ficar maior que as duas por causa do próprio esticamento — chamando de
+ * novo a cada frame do arrasto, ele mesmo vira "o mais alto" na rodada
+ * seguinte, puxa tudo pra baixo de novo, fica ainda mais alto, e por aí vai:
+ * um ciclo de realimentação sem fim. Chamado só uma vez por commit, o pior
+ * caso é um único ajuste a mais (nunca um ciclo), e o próximo commit (se o
+ * usuário continuar mexendo) parte de um estado já estável. */
+function fecharBuracos(layout: Layout, cols = COLUNAS_GRID_COMANDO): Layout {
+  const base = cloneLayout(layout);
+  const ordenado = [...base].sort((a, b) => (a.y - b.y) || (a.x - b.x));
+  const pisoColuna = new Array<number>(cols).fill(0);
+  const donoColuna = new Array<LayoutItem | null>(cols).fill(null);
+
+  for (const item of ordenado) {
+    const colIni = Math.max(0, item.x);
+    const colFim = Math.min(cols, item.x + item.w);
+    let andarMaximo = 0;
+    for (let c = colIni; c < colFim; c++) andarMaximo = Math.max(andarMaximo, pisoColuna[c]);
+
+    for (let c = colIni; c < colFim; c++) {
+      if (pisoColuna[c] >= andarMaximo) continue;
+      const dono = donoColuna[c];
+      if (!dono || dono === item) {
+        pisoColuna[c] = andarMaximo;
+        continue;
+      }
+      dono.h = andarMaximo - dono.y;
+      const donoColIni = Math.max(0, dono.x);
+      const donoColFim = Math.min(cols, dono.x + dono.w);
+      for (let dc = donoColIni; dc < donoColFim; dc++) pisoColuna[dc] = andarMaximo;
+    }
+
+    item.y = andarMaximo;
+    for (let c = colIni; c < colFim; c++) {
+      pisoColuna[c] = item.y + item.h;
+      donoColuna[c] = item;
+    }
+  }
+
+  return base;
+}
+
+/** Verificação geométrica pura: duas entradas quaisquer do layout se
+ * sobrepõem de verdade (área em comum, não só encostam na borda)? */
+function temSobreposicao(layout: Layout): boolean {
+  for (let i = 0; i < layout.length; i++) {
+    for (let j = i + 1; j < layout.length; j++) {
+      const a = layout[i];
+      const b = layout[j];
+      const sobrepoeX = a.x < b.x + b.w && a.x + a.w > b.x;
+      const sobrepoeY = a.y < b.y + b.h && a.y + a.h > b.y;
+      if (sobrepoeX && sobrepoeY) return true;
+    }
+  }
+  return false;
+}
+
+/** `fecharBuracos` com rede de segurança: achado ao vivo (não só lendo o
+ * código) que o algoritmo de esticar colunas mais curtas pode produzir uma
+ * sobreposição REAL (não só sobra excessiva) quando um item cruza colunas de
+ * duas "zonas" (pilhas) diferentes ao mesmo tempo — reproduzível tanto
+ * arrastando quanto só com teclado (3x seta-direita em "Churn rate" já é o
+ * bastante pra cruzar pra zona de "Open tickets"/"Automation activity").
+ * Resolver isso de verdade pediria repensar o algoritmo de uma forma mais
+ * profunda; por ora, a prioridade é nunca entregar cards sobrepostos: depois
+ * de fechar buracos, confere a geometria final e, se encontrar sobreposição,
+ * descarta o resultado e cai pra compactação vertical simples (comprovada
+ * seguira desde antes desta função existir) — na pior hipótese sobra algum
+ * vão (o problema original, já conhecido), nunca uma sobreposição (um
+ * problema novo e pior). */
+function fecharBuracosSeguro(layout: Layout, cols = COLUNAS_GRID_COMANDO): Layout {
+  const fechado = fecharBuracos(layout, cols);
+  if (!temSobreposicao(fechado)) return fechado;
+  return verticalCompactor.compact(cloneLayout(layout), cols);
+}
+
+/** Nudge por teclado (mover): clamp dentro dos limites da grade, resolve
+ * colisão (`moveElement`) e fecha buracos (`fecharBuracos`) — cada tecla já é
+ * um commit discreto (ver aviso em `fecharBuracos`), não um frame de um gesto
+ * contínuo, então é seguro chamar aqui. Achado em verificação ao vivo (não só
+ * lendo o código): um clamp "simples" sem isso deixava a seta empurrar um card
+ * por cima de outro vizinho sempre que as colunas dos dois se tocassem numa
+ * linha em comum (reproduzível movendo "Churn rate" uma célula pra direita),
+ * produzindo sobreposição visível e persistida no localStorage. */
 function moverEntrada(layout: Layout, id: string, dx: number, dy: number, cols = COLUNAS_GRID_COMANDO): Layout {
   const base = cloneLayout(layout);
   const alvo = getLayoutItem(base, id);
@@ -129,7 +225,7 @@ function moverEntrada(layout: Layout, id: string, dx: number, dy: number, cols =
   const x = Math.min(Math.max(alvo.x + dx, 0), Math.max(0, cols - alvo.w));
   const y = Math.max(alvo.y + dy, 0);
   const movido = moveElement(base, alvo, x, y, true, false, 'vertical', cols);
-  return verticalCompactor.compact(movido, cols);
+  return fecharBuracosSeguro(movido, cols);
 }
 
 /** `minimos` vem de `itensComando` (via `itemPorId`), não do `layout` em si —
@@ -151,7 +247,7 @@ function redimensionarEntrada(
   const minimoH = minimos?.minH ?? 1;
   alvo.w = Math.min(Math.max(alvo.w + dw, minimoW), Math.max(minimoW, cols - alvo.x));
   alvo.h = Math.max(alvo.h + dh, minimoH);
-  return verticalCompactor.compact(base, cols);
+  return fecharBuracosSeguro(base, cols);
 }
 
 /** Valida um layout lido do localStorage: precisa ser um array com exatamente os
@@ -194,7 +290,13 @@ type EstadoArrasto = {
  * `components/board/quadro-widgets.tsx`.
  */
 export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
-  const [layout, setLayout] = useState<Layout>(layoutPadrao);
+  // `fecharBuracos` também no arranjo padrão (não só no que o usuário arrasta
+  // depois): se o layout padrão hard-coded em LAYOUT_PADRAO_COMANDO (glassy-
+  // dashboard.tsx) ficar com colunas de alturas diferentes antes de um card
+  // largo, a MESMA função já estica os mais curtos — um só mecanismo cobre os
+  // dois casos, em vez de depender de calibrar os números à mão toda vez que
+  // o conteúdo de algum card mudar de tamanho.
+  const [layout, setLayout] = useState<Layout>(() => fecharBuracosSeguro(layoutPadrao));
   const [editando, setEditando] = useState(false);
   const [arrasto, setArrasto] = useState<EstadoArrasto | null>(null);
   const [redimensionando, setRedimensionando] = useState<string | null>(null);
@@ -237,7 +339,7 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
       if (!bruto) return;
       const idsEsperados = new Set(layoutPadrao.map(entrada => entrada.i));
       const parsed: unknown = JSON.parse(bruto);
-      if (layoutSalvoValido(parsed, idsEsperados)) setLayout(parsed);
+      if (layoutSalvoValido(parsed, idsEsperados)) setLayout(fecharBuracosSeguro(parsed));
     } catch {
       // JSON inválido ou localStorage indisponível (ex. modo privado) — mantém o padrão.
     }
@@ -273,35 +375,12 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
     [layout],
   );
   const alturaConteudoPx = calcGridItemWHPx(linhasConteudo, ALTURA_LINHA_GRID_COMANDO, MARGEM_GRID_COMANDO[1]);
-  const alturaGradeFundoPx = calcGridItemWHPx(
-    linhasConteudo + LINHAS_EXTRA_GRADE_FUNDO,
+  const alturaReservaEdicaoPx = calcGridItemWHPx(
+    linhasConteudo + LINHAS_EXTRA_RESERVA_EDICAO,
     ALTURA_LINHA_GRID_COMANDO,
     MARGEM_GRID_COMANDO[1],
   );
-  const alturaContainerPx = editando ? Math.max(alturaConteudoPx, alturaGradeFundoPx) : alturaConteudoPx;
-
-  // Grade de fundo (overlay decorativo, `aria-hidden`): linhas finas alinhadas
-  // com as mesmas células que os cards ocupam, usando `calcGridCellDimensions`
-  // (função pura de `react-grid-layout/core`) pra achar largura/altura de
-  // célula a partir da largura real do container. `--gd-rim` marca as 11
-  // divisas de coluna (mais visíveis, reforçam a estrutura de 12 colunas);
-  // `--gd-line` marca as divisas de linha (uma a cada 16px — granularidade
-  // fina de propósito, ver `ALTURA_LINHA_GRID_COMANDO`), bem discretas.
-  const estiloGradeFundo = useMemo<CSSProperties | null>(() => {
-    if (containerWidth <= 0) return null;
-    const dimensoes = calcGridCellDimensions({
-      width: containerWidth,
-      cols: COLUNAS_GRID_COMANDO,
-      rowHeight: ALTURA_LINHA_GRID_COMANDO,
-      margin: MARGEM_GRID_COMANDO,
-      containerPadding: [0, 0],
-    });
-    const periodoX = dimensoes.cellWidth + dimensoes.gapX;
-    const periodoY = dimensoes.cellHeight + dimensoes.gapY;
-    const colunas = `repeating-linear-gradient(to right, transparent 0px, transparent ${dimensoes.cellWidth}px, var(--gd-rim) ${dimensoes.cellWidth}px, var(--gd-rim) ${dimensoes.cellWidth + 1}px, transparent ${dimensoes.cellWidth + 1}px, transparent ${periodoX}px)`;
-    const linhas = `repeating-linear-gradient(to bottom, transparent 0px, transparent ${dimensoes.cellHeight}px, var(--gd-line) ${dimensoes.cellHeight}px, var(--gd-line) ${dimensoes.cellHeight + 1}px, transparent ${dimensoes.cellHeight + 1}px, transparent ${periodoY}px)`;
-    return { backgroundImage: `${colunas}, ${linhas}` };
-  }, [containerWidth]);
+  const alturaContainerPx = editando ? Math.max(alturaConteudoPx, alturaReservaEdicaoPx) : alturaConteudoPx;
 
   const persistirLayout = useCallback((novo: Layout) => {
     try {
@@ -339,10 +418,17 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
 
   /** Recalcula a posição candidata (grid units) sob o cursor a cada
    * `pointermove`, via `calcXY` (pixel→célula) + `moveElement` (colisão,
-   * empurrando os outros cards) + `verticalCompactor.compact` (fecha buracos) —
-   * mesma matemática que o componente React da lib usa internamente durante um
-   * drag, só que chamada à mão. Clona o layout antes de mutar (`cloneLayout`)
-   * pra não tocar nos objetos que já estão no state do React. */
+   * empurrando os outros cards) + `fecharBuracos` (compacta e fecha qualquer
+   * vão entre colunas de alturas diferentes) — mesma matemática que o
+   * componente React da lib usa internamente durante um drag, só que chamada à
+   * mão. Clona o layout antes de mutar (`cloneLayout`) pra não tocar nos
+   * objetos que já estão no state do React. */
+  /** Prévia AO VIVO (cada `pointermove`): só resolve colisão direta
+   * (`moveElement`) + compactação vertical simples — NUNCA `fecharBuracos`
+   * aqui (ver o aviso no comentário dela: chamar a cada frame de um arrasto
+   * em andamento pode entrar num ciclo de realimentação). O fechamento de
+   * buracos roda uma única vez, só quando o gesto termina de verdade — ver
+   * `finalizarArrasto`. */
   function atualizarCandidatoArrasto(id: string, leftFixo: number, topFixo: number) {
     const containerEl = containerRef.current;
     if (!containerEl) return;
@@ -363,17 +449,23 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
     setLayout(compactado);
   }
 
-  /** Solta o card: anima x/y (posição "fixed", em pixels de viewport) da
-   * posição exata do cursor até o pixel da célula final já commitada em
-   * `layout`, com a mesma mola que os outros cards usam pra deslizar — "solta e
-   * anima de volta pro lugar final" (pedido do usuário). Só depois que a
-   * animação termina é que o card volta a ser um item normal da grade
+  /** Solta o card: primeiro fecha qualquer buraco que a prévia ao vivo não
+   * tentou fechar (ver `atualizarCandidatoArrasto`) — UMA ÚNICA VEZ, já que
+   * o gesto terminou de verdade (commit, não mais um frame de prévia) — e só
+   * então anima x/y (posição "fixed", em pixels de viewport) da posição exata
+   * do cursor até o pixel da célula final já commitada em `layout`, com a
+   * mesma mola que os outros cards usam pra deslizar — "solta e anima de
+   * volta pro lugar final" (pedido do usuário). Só depois que a animação
+   * termina é que o card volta a ser um item normal da grade
    * (`setArrasto(null)`): nesse instante ele já está pixel-a-pixel no mesmo
    * lugar que o layout comandaria, então a troca de `position:fixed` pra
    * `position:absolute` é imperceptível. */
   function finalizarArrasto(id: string) {
     const containerEl = containerRef.current;
-    const itemFinal = getLayoutItem(layoutRef.current, id);
+    const fechado = fecharBuracosSeguro(layoutRef.current, COLUNAS_GRID_COMANDO);
+    layoutRef.current = fechado;
+    setLayout(fechado);
+    const itemFinal = getLayoutItem(fechado, id);
     if (!containerEl || !itemFinal) {
       setArrasto(null);
       return;
@@ -446,8 +538,10 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
   /** Redimensionar via o ícone (canto inferior direito, só handle 'se' — igual
    * a hoje): `calcWH` converte o novo tamanho em pixels pra unidades de grade,
    * clampado pelo `minW`/`minH` real do card (`itensComando`, diferente do
-   * nudge por teclado — ver comentário de `moverEntrada`), e
-   * `verticalCompactor.compact` resolve colisão/sobra. */
+   * nudge por teclado — ver comentário de `moverEntrada`). A prévia ao vivo
+   * (cada `pointermove`) só compacta (`verticalCompactor.compact`) — mesmo
+   * motivo de `atualizarCandidatoArrasto`: `fecharBuracos` só no commit final
+   * (soltar o ponteiro), nunca a cada frame de um resize em andamento. */
   function aoPressionarAlcaResize(evento: ReactPointerEvent<HTMLSpanElement>, id: string) {
     if (!editando || arrasto || redimensionando) return;
     if (evento.button !== 0 || !evento.isPrimary) return;
@@ -482,7 +576,10 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
       window.removeEventListener('pointerup', aoSoltarPonteiro);
       window.removeEventListener('pointercancel', aoSoltarPonteiro);
       setRedimensionando(null);
-      persistirLayout(layoutRef.current);
+      const fechado = fecharBuracosSeguro(layoutRef.current, COLUNAS_GRID_COMANDO);
+      layoutRef.current = fechado;
+      setLayout(fechado);
+      persistirLayout(fechado);
     }
 
     window.addEventListener('pointermove', aoMoverPonteiro);
@@ -519,9 +616,6 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
         className="gd-grade-layout"
         style={{ position: 'relative', height: alturaContainerPx }}
       >
-        {editando && estiloGradeFundo && (
-          <div className="gd-grade-fundo" aria-hidden="true" style={estiloGradeFundo} />
-        )}
         {containerWidth > 0 && items.map(item => {
           const entrada = layoutPorId.get(item.id);
           if (!entrada) return null;

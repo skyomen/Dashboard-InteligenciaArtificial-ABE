@@ -788,24 +788,28 @@ const dashboardStyles = `
 }
 .gd-app[data-bg="institucional"] .gd-grade-item[data-arrastando="true"] {
   cursor: grabbing;
+  /* Mesmo border-radius do card visível (.gd-grade-conteudo/card real, 20px):
+     sem isso a sombra é projetada por uma caixa de cantos retos por baixo do
+     card arredondado (que ainda gira/escala durante o arrasto), vazando como
+     uma "borda fantasma" retangular nos cantos — relatado pelo usuário com
+     capturas de tela mostrando exatamente esse contorno sobrando. */
+  border-radius: 20px;
   box-shadow: 0 10px 28px rgb(var(--gd-dark-shadow) / 26%), 0 3px 8px rgb(var(--gd-dark-shadow) / 18%);
 }
 .gd-app[data-bg="institucional"] .gd-grade-item[data-resizing="true"] { z-index: 2; }
 .gd-app[data-bg="institucional"] .gd-grade-conteudo {
+  /* display:grid (sem definir grid-template-*) cria uma única célula implícita
+     que estica o único filho (o card real, seja ele qual for) pra preencher
+     100% de largura E altura por padrão (align/justify-items:stretch) — sem
+     isso, redimensionar um card pra cima/pros lados só fazia o SLOT crescer;
+     o card visível ficava preso no tamanho natural do conteúdo, no canto do
+     slot maior (bug relatado pelo usuário: o ícone de redimensionar aparecia
+     bem abaixo/afastado do card que "não cresceu"). */
+  display: grid;
   block-size: 100%;
   box-sizing: border-box;
   overflow: hidden;
   border-radius: 20px;
-}
-/* Grade de fundo (só durante a edição, aria-hidden): linhas finas alinhadas
-   às mesmas células que os cards ocupam — ver estiloGradeFundo em
-   glassy-dashboard-grade.tsx pra como backgroundImage é calculado. */
-.gd-app[data-bg="institucional"] .gd-grade-fundo {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  border-radius: 20px;
-  z-index: 0;
 }
 .gd-app[data-bg="institucional"] .react-resizable-handle {
   position: absolute;

@@ -74,11 +74,22 @@ export function encontrarChave(linha: LinhaCarteira, substring: string): string 
  * (chave achada por `encontrarChave(linha, 'posi')`). Linha sem o campo
  * "Posição" não entra no agrupamento, mas ainda conta pro total de títulos e
  * pelas somas de saldo/pago.
- */
+ *
+ * `totalTitulos` é CONTAGEM DISTINTA de "Nr. Título" (`encontrarChave(linha,
+ * 'nr. tit')` — substring específico o bastante pra não casar com "Valor
+ * Original Título", que também contém a palavra "título"), não a contagem de
+ * linhas: a consulta 749 pode trazer mais de uma linha por título (um JOIN
+ * com DemonstrativoTitulo que gera uma linha por tipo de demonstrativo do
+ * mesmo título — ex. "Pagamento Final" e "Pagamento Parcial" do mesmo título).
+ * Contar linhas superestima o total (confirmado com dado real do cliente de
+ * teste: 22.528 linhas vs. 21.562 títulos distintos — usuário já desconfiava
+ * batendo com `DISTINCTCOUNT('Consulta749'[Nr. Título])` no Power BI, e
+ * conferi que bate exatamente). */
 export function calcularMetricasCarteira(linhas: LinhaCarteira[]): MetricasCarteira {
   let valorTotalSaldoDevedor = 0;
   let valorTotalPago = 0;
   const posicaoPorNome = new Map<string, { quantidade: number; valorSaldo: number }>();
+  const titulosDistintos = new Set<string>();
 
   for (const linha of linhas) {
     const chaveSaldo = encontrarChave(linha, 'saldo devedor');
@@ -87,6 +98,9 @@ export function calcularMetricasCarteira(linhas: LinhaCarteira[]): MetricasCarte
 
     const chavePago = encontrarChave(linha, 'valor pago');
     if (chavePago) valorTotalPago += paraNumeroBr(linha[chavePago]);
+
+    const chaveNrTitulo = encontrarChave(linha, 'nr. tit');
+    if (chaveNrTitulo) titulosDistintos.add(String(linha[chaveNrTitulo] ?? '').trim());
 
     const chavePosicao = encontrarChave(linha, 'posi');
     if (chavePosicao) {
@@ -105,7 +119,7 @@ export function calcularMetricasCarteira(linhas: LinhaCarteira[]): MetricasCarte
   }));
 
   return {
-    totalTitulos: linhas.length,
+    totalTitulos: titulosDistintos.size > 0 ? titulosDistintos.size : linhas.length,
     valorTotalSaldoDevedor,
     valorTotalPago,
     distribuicaoPorPosicao,
