@@ -10,7 +10,7 @@ import { gsap } from "gsap";
 
 import "@fontsource-variable/manrope";
 
-import type { Layout } from "react-grid-layout/legacy";
+import type { Layout } from "react-grid-layout/core";
 
 import { formatarMoeda, type MetricasCarteira } from "@/lib/carteira-metricas";
 
@@ -762,10 +762,12 @@ const dashboardStyles = `
 
 /* ---------------------------------------------------------------------------
  * Grade livre da Central de Comando (GradeComando, glassy-dashboard-grade.tsx)
- * — só institucional. Mesma ideia visual de app/globals.css (destaque ao
- * arrastar, contorno tracejado no espaço de destino do board antigo), mas com
- * os tokens --gd-* do tema institucional em vez de hsl(var(--primary)) etc.,
- * escopada aqui pra não vazar pro board antigo nem pro modo demo.
+ * — só institucional. Motor de arrastar/redimensionar escrito à mão (pointer
+ * events + framer-motion, ver o arquivo), não mais o componente React de
+ * react-grid-layout — por isso não há mais placeholder/.react-draggable-*
+ * injetados pela lib. Tokens --gd-* do tema institucional em vez de
+ * hsl(var(--primary)) etc., escopada aqui pra não vazar pro board antigo nem
+ * pro modo demo.
  * ------------------------------------------------------------------------- */
 .gd-app[data-bg="institucional"] .gd-grade-toolbar {
   display: flex;
@@ -776,48 +778,34 @@ const dashboardStyles = `
   display: grid;
   gap: 12px;
 }
-.gd-app[data-bg="institucional"] .gd-grade-item {
+.gd-app[data-bg="institucional"] .gd-grade-item[data-editando="true"] {
+  cursor: grab;
+  touch-action: none;
+}
+.gd-app[data-bg="institucional"] .gd-grade-item[data-editando="true"]:active { cursor: grabbing; }
+.gd-app[data-bg="institucional"] .gd-grade-item[data-editando="true"] :is(button, a, input, select, textarea, [role="button"]) {
+  cursor: auto;
+}
+.gd-app[data-bg="institucional"] .gd-grade-item[data-arrastando="true"] {
+  cursor: grabbing;
+  box-shadow: 0 10px 28px rgb(var(--gd-dark-shadow) / 26%), 0 3px 8px rgb(var(--gd-dark-shadow) / 18%);
+}
+.gd-app[data-bg="institucional"] .gd-grade-item[data-resizing="true"] { z-index: 2; }
+.gd-app[data-bg="institucional"] .gd-grade-conteudo {
+  block-size: 100%;
+  box-sizing: border-box;
   overflow: hidden;
   border-radius: 20px;
 }
-.gd-app[data-bg="institucional"] .gd-grade-item > *:last-child {
-  block-size: 100%;
-  box-sizing: border-box;
-}
-.gd-app[data-bg="institucional"] .react-grid-item.react-grid-placeholder {
-  background: color-mix(in srgb, var(--gd-teal) 16%, transparent);
-  border: 2px dashed var(--gd-teal);
-  border-radius: 20px;
-  transition-duration: 100ms;
-  z-index: 2;
-  user-select: none;
-}
-.gd-app[data-bg="institucional"] .react-grid-item.react-draggable-dragging {
-  z-index: 40;
-  box-shadow: 0 8px 24px rgb(var(--gd-dark-shadow) / 24%), 0 2px 6px rgb(var(--gd-dark-shadow) / 16%);
-}
-.gd-app[data-bg="institucional"] .react-grid-item.resizing { z-index: 40; }
-.gd-app[data-bg="institucional"] .gd-grade-alca {
+/* Grade de fundo (só durante a edição, aria-hidden): linhas finas alinhadas
+   às mesmas células que os cards ocupam — ver estiloGradeFundo em
+   glassy-dashboard-grade.tsx pra como backgroundImage é calculado. */
+.gd-app[data-bg="institucional"] .gd-grade-fundo {
   position: absolute;
-  inset-block-start: -10px;
-  inset-inline-start: 14px;
-  z-index: 5;
-  display: inline-grid;
-  place-items: center;
-  inline-size: 26px;
-  block-size: 26px;
-  border-radius: 999px;
-  border: 1px solid var(--gd-rim);
-  background: var(--gd-raised);
-  color: var(--gd-ink);
-  box-shadow: 0 2px 7px rgb(var(--gd-dark-shadow) / 20%);
-  cursor: grab;
-}
-.gd-app[data-bg="institucional"] .gd-grade-alca:active { cursor: grabbing; }
-.gd-app[data-bg="institucional"] .gd-grade-alca svg { width: 14px; height: 14px; }
-.gd-app[data-bg="institucional"] .gd-grade-alca:focus-visible {
-  outline: 2px solid var(--gd-focus);
-  outline-offset: 2px;
+  inset: 0;
+  pointer-events: none;
+  border-radius: 20px;
+  z-index: 0;
 }
 .gd-app[data-bg="institucional"] .react-resizable-handle {
   position: absolute;
@@ -1395,16 +1383,34 @@ function Activity({ t }: { t: Dicionario | null }) {
  * efeito repetir a leitura à toa. minW/minH ficam em `itensComando` (ver
  * `ItemGradeComando`), não aqui — são propriedade do CARD (tamanho mínimo
  * legível), não da posição salva. */
+// Alturas recalibradas de novo (DEC- reescrita do motor de arrastar): grade
+// mudou de rowHeight=32 pra rowHeight=4 (margin continua [12,12]), fórmula
+// itemHeight = 4*h + 12*(h-1) = 16*h - 12 (era 44*h - 12) — granularidade
+// ~2.75x mais fina. h recalculado medindo ao vivo (Playwright) a altura REAL
+// de conteúdo de cada card nos dois estados (sem dado carregado / com a
+// carteira real carregada), maior dos dois + ~4px de folga, h = menor inteiro
+// que não corta ("folga pequena" pedida, 4-8px — usei o piso da faixa pra
+// minimizar a sobra, ver relatório da sessão):
+//   balance 269.1px→h18, valor-pago 112px→h8, subscribers/churn-rate 156.3px→h11,
+//   open-tickets 152.3px→h11, automation-activity 250.5px→h17,
+//   automation-capacity 95px→h7, approvals 126.5px→h9, recent-activity 321px→h22.
+// x/w de nenhum card mudou (zero re-escala horizontal); y foi reajustado pra
+// cada coluna empilhada continuar sem vão nem sobreposição:
+//   coluna x=0 (w=4): balance → automation-capacity → approvals
+//   coluna x=4 (w=2): valor-pago → churn-rate
+//   coluna x=6 (w=2): subscribers → open-tickets
+//   automation-activity (x=8,w=4) sozinho; recent-activity (x=4,w=8) começa
+//   abaixo do mais baixo entre churn-rate/open-tickets/automation-activity.
 const LAYOUT_PADRAO_COMANDO: Layout = [
-  { i: "balance", x: 0, y: 0, w: 4, h: 10 },
-  { i: "valor-pago", x: 4, y: 0, w: 2, h: 5 },
-  { i: "subscribers", x: 6, y: 0, w: 2, h: 5 },
-  { i: "churn-rate", x: 4, y: 5, w: 2, h: 5 },
-  { i: "open-tickets", x: 6, y: 5, w: 2, h: 5 },
-  { i: "automation-activity", x: 8, y: 0, w: 4, h: 10 },
-  { i: "automation-capacity", x: 0, y: 10, w: 4, h: 4 },
-  { i: "approvals", x: 0, y: 14, w: 4, h: 5 },
-  { i: "recent-activity", x: 4, y: 10, w: 8, h: 9 },
+  { i: "balance", x: 0, y: 0, w: 4, h: 18 },
+  { i: "valor-pago", x: 4, y: 0, w: 2, h: 8 },
+  { i: "subscribers", x: 6, y: 0, w: 2, h: 11 },
+  { i: "churn-rate", x: 4, y: 8, w: 2, h: 11 },
+  { i: "open-tickets", x: 6, y: 11, w: 2, h: 11 },
+  { i: "automation-activity", x: 8, y: 0, w: 4, h: 17 },
+  { i: "automation-capacity", x: 0, y: 18, w: 4, h: 7 },
+  { i: "approvals", x: 0, y: 25, w: 4, h: 9 },
+  { i: "recent-activity", x: 4, y: 22, w: 8, h: 22 },
 ];
 
 function CommandView({ period, open, carteira, t, institucional }: {
@@ -1494,16 +1500,19 @@ function CommandView({ period, open, carteira, t, institucional }: {
   const painelRecentActivity = <Activity t={t} />;
 
   if (institucional) {
+    // minH recalculado pra granularidade nova (h-1 do h em LAYOUT_PADRAO_COMANDO
+    // — "tamanho mínimo legível" perto do h medido, não mais herdado
+    // mecanicamente da fórmula antiga). minW não muda (nenhum x/w mudou).
     const itensComando: ItemGradeComando[] = [
-      { id: "balance", node: painelSaldo, titulo: "Saldo devedor total", minW: 3, minH: 5 },
-      { id: "valor-pago", node: metricaValorPago, titulo: "Valor pago", minW: 2, minH: 3 },
-      { id: "subscribers", node: metricaSubscribers, titulo: "Subscribers", minW: 2, minH: 3 },
-      { id: "churn-rate", node: metricaChurnRate, titulo: "Churn rate", minW: 2, minH: 3 },
-      { id: "open-tickets", node: metricaOpenTickets, titulo: "Open tickets", minW: 2, minH: 3 },
-      { id: "automation-activity", node: painelAutomationActivity, titulo: "Automation activity", minW: 3, minH: 5 },
-      { id: "automation-capacity", node: painelAutomationCapacity, titulo: "Automation capacity", minW: 2, minH: 3 },
-      { id: "approvals", node: painelApprovals, titulo: "Approvals", minW: 2, minH: 3 },
-      { id: "recent-activity", node: painelRecentActivity, titulo: "Recent activity", minW: 3, minH: 5 },
+      { id: "balance", node: painelSaldo, titulo: "Saldo devedor total", minW: 3, minH: 17 },
+      { id: "valor-pago", node: metricaValorPago, titulo: "Valor pago", minW: 2, minH: 7 },
+      { id: "subscribers", node: metricaSubscribers, titulo: "Subscribers", minW: 2, minH: 10 },
+      { id: "churn-rate", node: metricaChurnRate, titulo: "Churn rate", minW: 2, minH: 10 },
+      { id: "open-tickets", node: metricaOpenTickets, titulo: "Open tickets", minW: 2, minH: 10 },
+      { id: "automation-activity", node: painelAutomationActivity, titulo: "Automation activity", minW: 3, minH: 16 },
+      { id: "automation-capacity", node: painelAutomationCapacity, titulo: "Automation capacity", minW: 2, minH: 6 },
+      { id: "approvals", node: painelApprovals, titulo: "Approvals", minW: 2, minH: 8 },
+      { id: "recent-activity", node: painelRecentActivity, titulo: "Recent activity", minW: 3, minH: 21 },
     ];
     return <GradeComando items={itensComando} layoutPadrao={LAYOUT_PADRAO_COMANDO} />;
   }

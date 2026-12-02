@@ -1,18 +1,40 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref } from 'react';
-import ReactGridLayout, { WidthProvider, type Layout, type ResizeHandleAxis } from 'react-grid-layout/legacy';
-import { GripVertical, Maximize2, Pencil } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { animate, motion, useMotionValue, type MotionStyle, type Transition } from 'framer-motion';
+import {
+  calcGridCellDimensions,
+  calcGridItemPosition,
+  calcGridItemWHPx,
+  calcWH,
+  calcXY,
+  cloneLayout,
+  getLayoutItem,
+  moveElement,
+  verticalCompactor,
+  type Layout,
+  type PositionParams,
+} from 'react-grid-layout/core';
+import { Maximize2, Pencil } from 'lucide-react';
 
-// Mesma lib/versão/import do board antigo (`components/board/quadro-widgets.tsx`):
-// react-grid-layout/legacy não empacota CSS próprio nem usa react-resizable como
-// dependência separada — por isso o handle de resize é todo custom (ver mais abaixo).
-const GridComLargura = WidthProvider(ReactGridLayout);
+// Motor de arrastar/redimensionar escrito à mão (pointer events + framer-motion),
+// SEM o <ReactGridLayout>/Draggable da lib react-grid-layout — reescrita pedida
+// pelo usuário depois de avaliar a experiência de arrastar da versão anterior
+// (`react-grid-layout/legacy` + `WidthProvider`) como "não fluida". A matemática
+// de grade (pixel↔célula, colisão, compactação) continua reaproveitada da MESMA
+// lib, só que via `react-grid-layout/core` (funções puras, sem o componente
+// React) — ver `moveElement`/`verticalCompactor`/`calcXY`/`calcWH` abaixo.
 
 /** Chave de persistência do arranjo customizado da Central de Comando (só
  * institucional). Guarda apenas posição/tamanho (i, x, y, w, h) de cada card —
- * nunca o conteúdo em si. */
-const CHAVE_LAYOUT_COMANDO = 'relatorios-abe-layout-comando';
+ * nunca o conteúdo em si.
+ *
+ * Sufixo `-v2`: a fórmula de altura mudou (rowHeight 32→4, ver
+ * `ALTURA_LINHA_GRID_COMANDO`); um arranjo salvo na fórmula antiga ficaria com
+ * proporções erradas se lido como se fosse da nova. Trocar o nome da chave em
+ * vez de migrar/reescalar o valor salvo é a solução mais simples e segura —
+ * ainda não há usuário real dependendo do layout salvo antigo nesta fase. */
+const CHAVE_LAYOUT_COMANDO = 'relatorios-abe-layout-comando-v2';
 
 /** Mesmo valor de referência numérica de `LARGURA_MINIMA_DESKTOP` em
  * `lib/grid-helpers.ts` (board antigo, tipo `Widget`) — repetido aqui como
@@ -21,17 +43,46 @@ const CHAVE_LAYOUT_COMANDO = 'relatorios-abe-layout-comando';
 const LARGURA_MINIMA_DESKTOP = 768;
 
 /** Grade de 12 colunas (pedido explícito), independente das `COLUNAS_GRID` (6) do
- * board antigo. */
+ * board antigo. ZERO re-escala horizontal nesta reescrita — só as linhas
+ * (altura) ficam mais finas, ver `ALTURA_LINHA_GRID_COMANDO`. */
 const COLUNAS_GRID_COMANDO = 12;
+
+/** rowHeight novo (era 32) — granularidade de altura ~2.75x mais fina.
+ * `margin` continua [12,12] (espaçamento visual entre cards não muda).
+ * itemHeight = 4*h + 12*(h-1) = 16*h - 12 (era 44*h - 12). */
+const ALTURA_LINHA_GRID_COMANDO = 4;
+const MARGEM_GRID_COMANDO: readonly [number, number] = [12, 12];
+
+/** Linhas extras mostradas na grade de fundo, abaixo do último card, só durante
+ * a edição — respiro visual pra sinalizar que dá pra arrastar um card pra baixo
+ * do conteúdo atual. Decisão de implementação (não especificada à risca no
+ * pedido), sem efeito funcional: some ao sair do modo de edição. */
+const LINHAS_EXTRA_GRADE_FUNDO = 2;
+
+/** Distância mínima (px) que o ponteiro precisa percorrer antes de um
+ * `pointerdown` no corpo do card virar de fato um arrasto — decisão de
+ * implementação (não coberta pela referência do kanban) pra um clique simples
+ * sem alvo interativo (ex. espaço vazio dentro de um card) não disparar um
+ * "levantar e assentar" visual à toa. */
+const LIMIAR_ARRASTO_PX = 4;
+
+/** Mola usada no `layout="position"` dos cards NÃO arrastados (deslizam sozinhos
+ * pra nova posição quando outro card é movido/redimensionado — FLIP automático
+ * da framer-motion) e também no assentamento final (x/y) do card solto —
+ * mesma sensação de chegada em ambos os casos. */
+const MOLA_REPOSICIONAR: Transition = { type: 'spring', stiffness: 420, damping: 36, mass: 0.9 };
+const MOLA_ASSENTAR: Transition = MOLA_REPOSICIONAR;
+
+/** Mola do "levantar" (scale 1.03 + rotate 1.6°) enquanto o card está sendo
+ * arrastado — valores do prompt de referência do kanban. */
+const MOLA_ARRASTO: Transition = { type: 'spring', stiffness: 520, damping: 34, mass: 0.7 };
 
 export type ItemGradeComando = {
   id: string;
   node: ReactNode;
-  /** Rótulo legível usado só nos `aria-label` das alças de mover/redimensionar.
-   * Cai pro próprio `id` quando ausente. Campo adicionado além do pedido original
-   * (que previa só id/node/minW/minH): a alça de mover precisa dizer "qual card
-   * é" (pedido explícito) e ids como "valor-pago"/"automation-activity" não são
-   * um texto apresentável — decisão de implementação, não mudança de escopo. */
+  /** Rótulo legível usado só no `aria-label` do card em modo de edição. Cai pro
+   * próprio `id` quando ausente — ids como "valor-pago"/"automation-activity"
+   * não são um texto apresentável. */
   titulo?: string;
   minW?: number;
   minH?: number;
@@ -43,7 +94,9 @@ export interface GradeComandoProps {
 }
 
 /** Seta (sem Shift) → passo de 1 célula na direção correspondente (mover). Mesma
- * tabela de `components/board/widget-card.tsx`. */
+ * tabela de `components/board/widget-card.tsx`. Mantido EXATAMENTE como na
+ * versão anterior — não foi pedido mudar o esquema de acessibilidade, só o
+ * alvo de foco (agora o card inteiro, não uma alça separada). */
 const PASSO_MOVER_POR_TECLA: Record<string, readonly [number, number]> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
@@ -60,24 +113,45 @@ const PASSO_RESIZE_POR_TECLA: Record<string, readonly [number, number]> = {
   ArrowDown: [0, 1],
 };
 
+/** Nudge por teclado (mover): clamp dentro dos limites da grade E então passa
+ * pela MESMA colisão/compactação (`moveElement` + `verticalCompactor.compact`)
+ * usada no arrasto por ponteiro (`atualizarCandidatoArrasto`) — achado em
+ * verificação ao vivo (não só lendo o código): um clamp "simples" sem isso
+ * deixava a seta empurrar um card por cima de outro vizinho sempre que as
+ * colunas dos dois se tocassem numa linha em comum (reproduzível movendo
+ * "Churn rate" uma célula pra direita), produzindo sobreposição visível e
+ * persistida no localStorage. Mover por teclado precisa da mesma segurança
+ * contra sobreposição que mover por ponteiro já tem. */
 function moverEntrada(layout: Layout, id: string, dx: number, dy: number, cols = COLUNAS_GRID_COMANDO): Layout {
-  return layout.map(entrada => {
-    if (entrada.i !== id) return entrada;
-    const x = Math.min(Math.max(entrada.x + dx, 0), Math.max(0, cols - entrada.w));
-    const y = Math.max(entrada.y + dy, 0);
-    return { ...entrada, x, y };
-  });
+  const base = cloneLayout(layout);
+  const alvo = getLayoutItem(base, id);
+  if (!alvo) return layout;
+  const x = Math.min(Math.max(alvo.x + dx, 0), Math.max(0, cols - alvo.w));
+  const y = Math.max(alvo.y + dy, 0);
+  const movido = moveElement(base, alvo, x, y, true, false, 'vertical', cols);
+  return verticalCompactor.compact(movido, cols);
 }
 
-function redimensionarEntrada(layout: Layout, id: string, dw: number, dh: number, cols = COLUNAS_GRID_COMANDO): Layout {
-  return layout.map(entrada => {
-    if (entrada.i !== id) return entrada;
-    const minimoW = entrada.minW ?? 1;
-    const minimoH = entrada.minH ?? 1;
-    const w = Math.min(Math.max(entrada.w + dw, minimoW), Math.max(minimoW, cols - entrada.x));
-    const h = Math.max(entrada.h + dh, minimoH);
-    return { ...entrada, w, h };
-  });
+/** `minimos` vem de `itensComando` (via `itemPorId`), não do `layout` em si —
+ * o `layout` persistido só guarda `{i,x,y,w,h}` (ver `layoutSalvoValido`), o
+ * tamanho mínimo legível é propriedade do CARD, igual ao caminho de
+ * redimensionar por ponteiro (`aoPressionarAlcaResize`). */
+function redimensionarEntrada(
+  layout: Layout,
+  id: string,
+  dw: number,
+  dh: number,
+  minimos: { minW?: number; minH?: number } | undefined,
+  cols = COLUNAS_GRID_COMANDO,
+): Layout {
+  const base = cloneLayout(layout);
+  const alvo = getLayoutItem(base, id);
+  if (!alvo) return layout;
+  const minimoW = minimos?.minW ?? 1;
+  const minimoH = minimos?.minH ?? 1;
+  alvo.w = Math.min(Math.max(alvo.w + dw, minimoW), Math.max(minimoW, cols - alvo.x));
+  alvo.h = Math.max(alvo.h + dh, minimoH);
+  return verticalCompactor.compact(base, cols);
 }
 
 /** Valida um layout lido do localStorage: precisa ser um array com exatamente os
@@ -98,23 +172,50 @@ function layoutSalvoValido(valor: unknown, idsEsperados: ReadonlySet<string>): v
   return true;
 }
 
+/** Estado transiente de um arrasto (mover) em andamento — só existe enquanto o
+ * ponteiro está pressionado E já passou do limiar de movimento
+ * (`LIMIAR_ARRASTO_PX`). `solto=true` durante a animação de assentamento após
+ * soltar (o card ainda está em modo "fixed seguindo o ponteiro", só que o alvo
+ * de x/y/escala/rotação já é a posição final — ver `finalizarArrasto`). */
+type EstadoArrasto = {
+  id: string;
+  width: number;
+  height: number;
+  solto: boolean;
+};
+
 /**
  * Grade livre (mover/redimensionar com animação, persistida em localStorage) da
  * Central de Comando — só usada em modo institucional (`GlassyDashboard`
  * `institucional`). Fora do modo de edição os cards ficam exatamente onde o
- * layout (padrão ou salvo) manda, sem nenhuma alça visível e sem risco de mexer
- * sem querer. Em mobile (abaixo de `LARGURA_MINIMA_DESKTOP`) cai pra uma pilha
- * simples, sem montar `react-grid-layout` — mesma ideia de
+ * layout (padrão ou salvo) manda, sem nenhum ícone de mover visível e sem risco
+ * de mexer sem querer. Em mobile (abaixo de `LARGURA_MINIMA_DESKTOP`) cai pra
+ * uma pilha simples, sem montar o motor de grade — mesma ideia de
  * `components/board/quadro-widgets.tsx`.
  */
 export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
   const [layout, setLayout] = useState<Layout>(layoutPadrao);
   const [editando, setEditando] = useState(false);
+  const [arrasto, setArrasto] = useState<EstadoArrasto | null>(null);
+  const [redimensionando, setRedimensionando] = useState<string | null>(null);
 
   // Inicializa como desktop pra bater com o HTML renderizado no servidor; o
   // useEffect corrige assim que o cliente consegue medir o viewport (mesmo
   // padrão de `quadro-widgets.tsx`, evita mismatch de hidratação).
   const [desktop, setDesktop] = useState(true);
+  const [containerWidth, setContainerWidth] = useState(0);
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  // Espelha `layout` de forma síncrona (sem esperar o próximo render) — os
+  // handlers de pointermove precisam do valor mais recente a cada frame do
+  // gesto, e ler `layout` (state) direto de dentro de um listener registrado no
+  // `pointerdown` arriscaria closures presas no valor de quando o gesto
+  // começou.
+  const layoutRef = useRef<Layout>(layout);
+  useEffect(() => { layoutRef.current = layout; }, [layout]);
+
+  const xMotion = useMotionValue(0);
+  const yMotion = useMotionValue(0);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia(`(min-width: ${LARGURA_MINIMA_DESKTOP}px)`);
@@ -142,102 +243,255 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
     }
   }, [layoutPadrao]);
 
+  // Mede a largura do container — substitui o `WidthProvider` da lib antiga.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !desktop) return;
+    function medir() {
+      if (el) setContainerWidth(el.getBoundingClientRect().width);
+    }
+    medir();
+    const observador = new ResizeObserver(medir);
+    observador.observe(el);
+    return () => observador.disconnect();
+  }, [desktop]);
+
   const itemPorId = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
+  const layoutPorId = useMemo(() => new Map(layout.map(entrada => [entrada.i, entrada])), [layout]);
 
-  // minW/minH sempre vêm de `items` (fonte da verdade atual sobre o tamanho
-  // mínimo legível de cada card), nunca do que foi serializado no localStorage —
-  // assim um ajuste futuro nos mínimos não fica "preso" num arranjo salvo antes
-  // da mudança.
-  const layoutParaGrade: Layout = useMemo(
-    () => layout.map(entrada => ({
-      ...entrada,
-      minW: itemPorId.get(entrada.i)?.minW,
-      minH: itemPorId.get(entrada.i)?.minH,
-    })),
-    [layout, itemPorId],
+  const positionParams = useMemo<PositionParams>(() => ({
+    margin: MARGEM_GRID_COMANDO,
+    containerPadding: [0, 0],
+    containerWidth,
+    cols: COLUNAS_GRID_COMANDO,
+    rowHeight: ALTURA_LINHA_GRID_COMANDO,
+    maxRows: Infinity,
+  }), [containerWidth]);
+
+  const linhasConteudo = useMemo(
+    () => layout.reduce((max, item) => Math.max(max, item.y + item.h), 0),
+    [layout],
   );
+  const alturaConteudoPx = calcGridItemWHPx(linhasConteudo, ALTURA_LINHA_GRID_COMANDO, MARGEM_GRID_COMANDO[1]);
+  const alturaGradeFundoPx = calcGridItemWHPx(
+    linhasConteudo + LINHAS_EXTRA_GRADE_FUNDO,
+    ALTURA_LINHA_GRID_COMANDO,
+    MARGEM_GRID_COMANDO[1],
+  );
+  const alturaContainerPx = editando ? Math.max(alturaConteudoPx, alturaGradeFundoPx) : alturaConteudoPx;
 
-  const aplicarNovoLayout = useCallback((novoLayout: Layout) => {
-    setLayout(novoLayout);
+  // Grade de fundo (overlay decorativo, `aria-hidden`): linhas finas alinhadas
+  // com as mesmas células que os cards ocupam, usando `calcGridCellDimensions`
+  // (função pura de `react-grid-layout/core`) pra achar largura/altura de
+  // célula a partir da largura real do container. `--gd-rim` marca as 11
+  // divisas de coluna (mais visíveis, reforçam a estrutura de 12 colunas);
+  // `--gd-line` marca as divisas de linha (uma a cada 16px — granularidade
+  // fina de propósito, ver `ALTURA_LINHA_GRID_COMANDO`), bem discretas.
+  const estiloGradeFundo = useMemo<CSSProperties | null>(() => {
+    if (containerWidth <= 0) return null;
+    const dimensoes = calcGridCellDimensions({
+      width: containerWidth,
+      cols: COLUNAS_GRID_COMANDO,
+      rowHeight: ALTURA_LINHA_GRID_COMANDO,
+      margin: MARGEM_GRID_COMANDO,
+      containerPadding: [0, 0],
+    });
+    const periodoX = dimensoes.cellWidth + dimensoes.gapX;
+    const periodoY = dimensoes.cellHeight + dimensoes.gapY;
+    const colunas = `repeating-linear-gradient(to right, transparent 0px, transparent ${dimensoes.cellWidth}px, var(--gd-rim) ${dimensoes.cellWidth}px, var(--gd-rim) ${dimensoes.cellWidth + 1}px, transparent ${dimensoes.cellWidth + 1}px, transparent ${periodoX}px)`;
+    const linhas = `repeating-linear-gradient(to bottom, transparent 0px, transparent ${dimensoes.cellHeight}px, var(--gd-line) ${dimensoes.cellHeight}px, var(--gd-line) ${dimensoes.cellHeight + 1}px, transparent ${dimensoes.cellHeight + 1}px, transparent ${periodoY}px)`;
+    return { backgroundImage: `${colunas}, ${linhas}` };
+  }, [containerWidth]);
+
+  const persistirLayout = useCallback((novo: Layout) => {
     try {
       localStorage.setItem(
         CHAVE_LAYOUT_COMANDO,
-        JSON.stringify(novoLayout.map(({ i, x, y, w, h }) => ({ i, x, y, w, h }))),
+        JSON.stringify(novo.map(({ i, x, y, w, h }) => ({ i, x, y, w, h }))),
       );
     } catch {
       // localStorage indisponível — a sessão atual segue funcionando, só não persiste.
     }
   }, []);
 
-  const moverViaTeclado = useCallback(
-    (id: string, dx: number, dy: number) => aplicarNovoLayout(moverEntrada(layout, id, dx, dy)),
-    [layout, aplicarNovoLayout],
-  );
+  const aplicarNovoLayout = useCallback((novo: Layout) => {
+    layoutRef.current = novo;
+    setLayout(novo);
+    persistirLayout(novo);
+  }, [persistirLayout]);
 
-  const redimensionarViaTeclado = useCallback(
-    (id: string, dw: number, dh: number) => aplicarNovoLayout(redimensionarEntrada(layout, id, dw, dh)),
-    [layout, aplicarNovoLayout],
-  );
-
-  /** Alça de mover: Seta (sem Shift) move 1 célula. Mesmo padrão de
-   * `widget-card.tsx` (`aoTeclarMover`). */
-  function aoTeclarMover(evento: ReactKeyboardEvent<HTMLSpanElement>) {
-    if (!editando || evento.shiftKey) return;
-    const id = evento.currentTarget.closest('[data-grade-id]')?.getAttribute('data-grade-id');
-    const passo = PASSO_MOVER_POR_TECLA[evento.key];
-    if (!id || !passo) return;
-    evento.preventDefault();
-    moverViaTeclado(id, passo[0], passo[1]);
+  /** Teclado: seta (sem Shift) move 1 célula, Shift+seta redimensiona 1 célula —
+   * alvo agora é o card inteiro (ver comentário de `PASSO_MOVER_POR_TECLA`). */
+  function aoTeclarCard(evento: ReactKeyboardEvent<HTMLDivElement>, id: string) {
+    if (!editando) return;
+    if (evento.shiftKey) {
+      const passo = PASSO_RESIZE_POR_TECLA[evento.key];
+      if (!passo) return;
+      evento.preventDefault();
+      aplicarNovoLayout(redimensionarEntrada(layout, id, passo[0], passo[1], itemPorId.get(id)));
+    } else {
+      const passo = PASSO_MOVER_POR_TECLA[evento.key];
+      if (!passo) return;
+      evento.preventDefault();
+      aplicarNovoLayout(moverEntrada(layout, id, passo[0], passo[1]));
+    }
   }
 
-  /** Alça de redimensionar custom — precisa manter a classe `react-resizable-handle`:
-   * é o seletor que o próprio react-grid-layout usa internamente para não
-   * iniciar também um arrasto de mover quando o gesto começa nela. Copiado de
-   * `alcaRedimensionar` em `quadro-widgets.tsx`, com Shift+setas e aria-label
-   * dinâmico mantidos. */
-  const alcaRedimensionar = useCallback(
-    (axis: ResizeHandleAxis, ref: Ref<HTMLElement>) => {
-      function encaminharRef(elemento: HTMLSpanElement | null) {
-        if (typeof ref === 'function') ref(elemento);
-        else if (ref) ref.current = elemento;
+  /** Recalcula a posição candidata (grid units) sob o cursor a cada
+   * `pointermove`, via `calcXY` (pixel→célula) + `moveElement` (colisão,
+   * empurrando os outros cards) + `verticalCompactor.compact` (fecha buracos) —
+   * mesma matemática que o componente React da lib usa internamente durante um
+   * drag, só que chamada à mão. Clona o layout antes de mutar (`cloneLayout`)
+   * pra não tocar nos objetos que já estão no state do React. */
+  function atualizarCandidatoArrasto(id: string, leftFixo: number, topFixo: number) {
+    const containerEl = containerRef.current;
+    if (!containerEl) return;
+    const retanguloContainer = containerEl.getBoundingClientRect();
+    const base = cloneLayout(layoutRef.current);
+    const alvo = getLayoutItem(base, id);
+    if (!alvo) return;
+    const { x, y } = calcXY(
+      positionParams,
+      topFixo - retanguloContainer.top,
+      leftFixo - retanguloContainer.left,
+      alvo.w,
+      alvo.h,
+    );
+    const movido = moveElement(base, alvo, x, y, true, false, 'vertical', COLUNAS_GRID_COMANDO);
+    const compactado = verticalCompactor.compact(movido, COLUNAS_GRID_COMANDO);
+    layoutRef.current = compactado;
+    setLayout(compactado);
+  }
 
-        const id = elemento?.closest('[data-grade-id]')?.getAttribute('data-grade-id');
-        const item = id ? itemPorId.get(id) : undefined;
-        const titulo = item?.titulo ?? item?.id;
-        elemento?.setAttribute(
-          'aria-label',
-          titulo ? `Redimensionar ${titulo}. Use Shift+setas para redimensionar.` : 'Redimensionar card. Use Shift+setas para redimensionar.',
-        );
+  /** Solta o card: anima x/y (posição "fixed", em pixels de viewport) da
+   * posição exata do cursor até o pixel da célula final já commitada em
+   * `layout`, com a mesma mola que os outros cards usam pra deslizar — "solta e
+   * anima de volta pro lugar final" (pedido do usuário). Só depois que a
+   * animação termina é que o card volta a ser um item normal da grade
+   * (`setArrasto(null)`): nesse instante ele já está pixel-a-pixel no mesmo
+   * lugar que o layout comandaria, então a troca de `position:fixed` pra
+   * `position:absolute` é imperceptível. */
+  function finalizarArrasto(id: string) {
+    const containerEl = containerRef.current;
+    const itemFinal = getLayoutItem(layoutRef.current, id);
+    if (!containerEl || !itemFinal) {
+      setArrasto(null);
+      return;
+    }
+    const retanguloContainer = containerEl.getBoundingClientRect();
+    const posFinal = calcGridItemPosition(positionParams, itemFinal.x, itemFinal.y, itemFinal.w, itemFinal.h);
+    const destinoX = retanguloContainer.left + posFinal.left;
+    const destinoY = retanguloContainer.top + posFinal.top;
+
+    setArrasto(anterior => (anterior && anterior.id === id ? { ...anterior, solto: true } : anterior));
+
+    Promise.all([
+      animate(xMotion, destinoX, MOLA_ASSENTAR),
+      animate(yMotion, destinoY, MOLA_ASSENTAR),
+    ]).then(() => {
+      setArrasto(null);
+      persistirLayout(layoutRef.current);
+    });
+  }
+
+  /** Início do arrasto (mover): o card inteiro é a alça, exceto controles
+   * internos clicáveis (botão, link, input...) — `closest()` detecta esses
+   * alvos e deixa o evento seguir seu curso normal (clique/foco), sem iniciar
+   * nenhum arrasto. Só começa a "levantar" visualmente depois que o ponteiro
+   * andou mais que `LIMIAR_ARRASTO_PX` (evita flicker num clique parado). */
+  function aoPressionarCardParaMover(evento: ReactPointerEvent<HTMLDivElement>, id: string) {
+    if (!editando || arrasto || redimensionando) return;
+    if (evento.button !== 0 || !evento.isPrimary) return;
+    const alvoEvento = evento.target as HTMLElement;
+    if (alvoEvento.closest('button, a, input, textarea, select, [role="button"]')) return;
+
+    const retanguloInicial = evento.currentTarget.getBoundingClientRect();
+    const offsetX = evento.clientX - retanguloInicial.left;
+    const offsetY = evento.clientY - retanguloInicial.top;
+    const clienteInicialX = evento.clientX;
+    const clienteInicialY = evento.clientY;
+    let iniciouArrasto = false;
+
+    function aoMoverPonteiro(e: PointerEvent) {
+      const dx = e.clientX - clienteInicialX;
+      const dy = e.clientY - clienteInicialY;
+      if (!iniciouArrasto) {
+        if (Math.hypot(dx, dy) < LIMIAR_ARRASTO_PX) return;
+        iniciouArrasto = true;
+        xMotion.set(e.clientX - offsetX);
+        yMotion.set(e.clientY - offsetY);
+        setArrasto({ id, width: retanguloInicial.width, height: retanguloInicial.height, solto: false });
       }
+      e.preventDefault();
+      const left = e.clientX - offsetX;
+      const top = e.clientY - offsetY;
+      xMotion.set(left);
+      yMotion.set(top);
+      atualizarCandidatoArrasto(id, left, top);
+    }
 
-      function aoTeclar(evento: ReactKeyboardEvent<HTMLSpanElement>) {
-        if (!editando || !evento.shiftKey) return;
-        const id = evento.currentTarget.closest('[data-grade-id]')?.getAttribute('data-grade-id');
-        const passo = PASSO_RESIZE_POR_TECLA[evento.key];
-        if (!id || !passo) return;
-        evento.preventDefault();
-        redimensionarViaTeclado(id, passo[0], passo[1]);
-      }
+    function aoSoltarPonteiro() {
+      window.removeEventListener('pointermove', aoMoverPonteiro);
+      window.removeEventListener('pointerup', aoSoltarPonteiro);
+      window.removeEventListener('pointercancel', aoSoltarPonteiro);
+      if (!iniciouArrasto) return; // só foi um clique — nada a commitar.
+      finalizarArrasto(id);
+    }
 
-      return (
-        <span
-          ref={encaminharRef}
-          role="button"
-          tabIndex={editando ? 0 : -1}
-          aria-hidden={editando ? undefined : 'true'}
-          onKeyDown={aoTeclar}
-          className={`react-resizable-handle react-resizable-handle-${axis}`}
-          style={{ display: editando ? undefined : 'none' }}
-        >
-          <Maximize2 aria-hidden="true" />
-        </span>
-      );
-    },
-    [itemPorId, editando, redimensionarViaTeclado],
-  );
+    window.addEventListener('pointermove', aoMoverPonteiro);
+    window.addEventListener('pointerup', aoSoltarPonteiro);
+    window.addEventListener('pointercancel', aoSoltarPonteiro);
+  }
+
+  /** Redimensionar via o ícone (canto inferior direito, só handle 'se' — igual
+   * a hoje): `calcWH` converte o novo tamanho em pixels pra unidades de grade,
+   * clampado pelo `minW`/`minH` real do card (`itensComando`, diferente do
+   * nudge por teclado — ver comentário de `moverEntrada`), e
+   * `verticalCompactor.compact` resolve colisão/sobra. */
+  function aoPressionarAlcaResize(evento: ReactPointerEvent<HTMLSpanElement>, id: string) {
+    if (!editando || arrasto || redimensionando) return;
+    if (evento.button !== 0 || !evento.isPrimary) return;
+    evento.preventDefault();
+    evento.stopPropagation(); // não deixa borbulhar pro onPointerDown de mover do card.
+
+    const itemInicial = getLayoutItem(layoutRef.current, id);
+    if (!itemInicial) return;
+    const posInicial = calcGridItemPosition(positionParams, itemInicial.x, itemInicial.y, itemInicial.w, itemInicial.h);
+    const clienteInicialX = evento.clientX;
+    const clienteInicialY = evento.clientY;
+    const minimos = itemPorId.get(id);
+    setRedimensionando(id);
+
+    function aoMoverPonteiro(e: PointerEvent) {
+      e.preventDefault();
+      const novaLargura = posInicial.width + (e.clientX - clienteInicialX);
+      const novaAltura = posInicial.height + (e.clientY - clienteInicialY);
+      const base = cloneLayout(layoutRef.current);
+      const alvo = getLayoutItem(base, id);
+      if (!alvo) return;
+      const bruto = calcWH(positionParams, novaLargura, novaAltura, alvo.x, alvo.y, 'se');
+      alvo.w = Math.max(bruto.w, minimos?.minW ?? 1);
+      alvo.h = Math.max(bruto.h, minimos?.minH ?? 1);
+      const compactado = verticalCompactor.compact(base, COLUNAS_GRID_COMANDO);
+      layoutRef.current = compactado;
+      setLayout(compactado);
+    }
+
+    function aoSoltarPonteiro() {
+      window.removeEventListener('pointermove', aoMoverPonteiro);
+      window.removeEventListener('pointerup', aoSoltarPonteiro);
+      window.removeEventListener('pointercancel', aoSoltarPonteiro);
+      setRedimensionando(null);
+      persistirLayout(layoutRef.current);
+    }
+
+    window.addEventListener('pointermove', aoMoverPonteiro);
+    window.addEventListener('pointerup', aoSoltarPonteiro);
+    window.addEventListener('pointercancel', aoSoltarPonteiro);
+  }
 
   // Mobile: pilha simples na ordem recebida, sem grid absoluto nem drag/resize —
-  // mesmo comportamento responsivo de sempre, só que sem `react-grid-layout`
+  // mesmo comportamento responsivo de sempre, só que sem o motor de grade
   // montado (não há o que compactar/arrastar numa coluna só).
   if (!desktop) {
     return (
@@ -260,42 +514,66 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
           {editando ? 'Concluir edição' : 'Editar layout'}
         </button>
       </div>
-      <GridComLargura
+      <div
+        ref={containerRef}
         className="gd-grade-layout"
-        layout={layoutParaGrade}
-        cols={COLUNAS_GRID_COMANDO}
-        rowHeight={32}
-        margin={[12, 12]}
-        containerPadding={[0, 0]}
-        // Mesma observação de `quadro-widgets.tsx`: resolve buraco vertical, não
-        // horizontal — suficiente aqui porque não há um botão "organizar
-        // automaticamente" nesta grade (os 9 cards são fixos, não é um board
-        // livre de widgets quaisquer).
-        compactType="vertical"
-        isDraggable={editando}
-        isResizable={editando}
-        draggableHandle=".gd-grade-alca"
-        resizeHandles={['se']}
-        resizeHandle={alcaRedimensionar}
-        onLayoutChange={editando ? aplicarNovoLayout : undefined}
+        style={{ position: 'relative', height: alturaContainerPx }}
       >
-        {items.map(item => (
-          <div key={item.id} data-grade-id={item.id} className="gd-grade-item">
-            <span
-              className="gd-grade-alca"
-              role="button"
+        {editando && estiloGradeFundo && (
+          <div className="gd-grade-fundo" aria-hidden="true" style={estiloGradeFundo} />
+        )}
+        {containerWidth > 0 && items.map(item => {
+          const entrada = layoutPorId.get(item.id);
+          if (!entrada) return null;
+          const arrastoDesteCard = arrasto && arrasto.id === item.id ? arrasto : null;
+          const titulo = item.titulo ?? item.id;
+          const estilo: MotionStyle = arrastoDesteCard
+            ? {
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              width: arrastoDesteCard.width,
+              height: arrastoDesteCard.height,
+              zIndex: 500,
+              x: xMotion,
+              y: yMotion,
+            }
+            : (() => {
+              const pos = calcGridItemPosition(positionParams, entrada.x, entrada.y, entrada.w, entrada.h);
+              return { position: 'absolute', top: pos.top, left: pos.left, width: pos.width, height: pos.height };
+            })();
+
+          return (
+            <motion.div
+              key={item.id}
+              layout={arrastoDesteCard ? false : 'position'}
+              transition={arrastoDesteCard ? MOLA_ARRASTO : MOLA_REPOSICIONAR}
+              animate={arrastoDesteCard ? { scale: arrastoDesteCard.solto ? 1 : 1.03, rotate: arrastoDesteCard.solto ? 0 : 1.6 } : undefined}
+              data-grade-id={item.id}
+              data-editando={editando ? 'true' : undefined}
+              data-arrastando={arrastoDesteCard ? 'true' : undefined}
+              data-resizing={redimensionando === item.id ? 'true' : undefined}
+              className="gd-grade-item"
+              style={estilo}
+              onPointerDown={evento => aoPressionarCardParaMover(evento, item.id)}
               tabIndex={editando ? 0 : -1}
-              aria-hidden={editando ? undefined : 'true'}
-              aria-label={`Mover ${item.titulo ?? item.id}. Use as setas para mover.`}
-              onKeyDown={aoTeclarMover}
-              style={{ display: editando ? undefined : 'none' }}
+              aria-label={editando ? `Mover ${titulo}. Use as setas para mover, Shift+setas para redimensionar.` : undefined}
+              onKeyDown={evento => aoTeclarCard(evento, item.id)}
             >
-              <GripVertical aria-hidden="true" />
-            </span>
-            {item.node}
-          </div>
-        ))}
-      </GridComLargura>
+              <div className="gd-grade-conteudo">{item.node}</div>
+              {editando && (
+                <span
+                  className="react-resizable-handle react-resizable-handle-se"
+                  aria-hidden="true"
+                  onPointerDown={evento => aoPressionarAlcaResize(evento, item.id)}
+                >
+                  <Maximize2 aria-hidden="true" />
+                </span>
+              )}
+            </motion.div>
+          );
+        })}
+      </div>
     </div>
   );
 }
