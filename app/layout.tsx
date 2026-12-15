@@ -1,15 +1,31 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, Sora } from 'next/font/google';
+import { Manrope } from 'next/font/google';
 import { cookies } from 'next/headers';
 import './globals.css';
 
-const inter = Inter({
+/**
+ * Manrope é a família do site inteiro (DEC-0100 item 4): `docs/design/
+ * PROJECT-DESIGN.md` já mandava `"Manrope Variable", Manrope, system-ui,
+ * sans-serif` desde o começo, mas este arquivo nunca aplicou — ficou em
+ * Inter (`--font-sans`) + Sora (`--font-display`) enquanto a Central
+ * (`components/ui/glassy-dashboard.tsx`) e a config da IA já importavam
+ * `@fontsource-variable/manrope` por conta própria. A divergência foi
+ * corrigida na direção do documento, não do código.
+ *
+ * As DUAS custom properties (`--font-sans` e `--font-display`) apontam para a
+ * mesma família de propósito: `tailwind.config.ts` resolve `font-sans` e
+ * `font-display` por elas, e o contrato de tipografia do projeto é de uma
+ * família só com pesos diferentes — não de duas famílias. Manrope é variável
+ * (400..800), então os pesos de display (`font-semibold`/`font-bold` dos
+ * componentes de board) continuam existindo sem um segundo arquivo de fonte.
+ */
+const manrope = Manrope({
   subsets: ['latin'],
   variable: '--font-sans',
   display: 'swap',
 });
 
-const sora = Sora({
+const manropeDisplay = Manrope({
   subsets: ['latin'],
   variable: '--font-display',
   display: 'swap',
@@ -40,7 +56,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   return (
     <html
       lang="pt-BR"
-      className={`${inter.variable} ${sora.variable} ${theme === 'dark' ? 'dark' : ''}`}
+      className={`${manrope.variable} ${manropeDisplay.variable} ${theme === 'dark' ? 'dark' : ''}`}
       suppressHydrationWarning
     >
       <body>{children}</body>

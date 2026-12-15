@@ -1,0 +1,904 @@
+/*
+ * Tela de configuração da IA (texto + voz) — estação 7, protótipo v2
+ * (Artifact H3eHCFj9DQ1ZqZTrcUi8cA), seções "Composição da configuração e dos
+ * registros" e "Tokens de referência" de docs/design/PROJECT-DESIGN.md, e
+ * DEC-0094 (retinte institucional). Valores literais, não aproximados.
+ *
+ * Tokens próprios (`--cia-*`) em vez de reaproveitar os `--gd-*` de
+ * `components/ui/glassy-dashboard.tsx`: esta rota é isolada (não depende da
+ * outra frente que mexe nesse arquivo) e o tema aqui segue a MESMA classe
+ * `.dark` que `app/layout.tsx` já põe no `<html>` a partir do cookie `theme`
+ * — não um `data-tema` próprio como no protótipo (ali existia só para a
+ * moldura do Artifact alternar lado a lado).
+ */
+
+.raiz {
+  --cia-ink: hsl(221 45% 15%);
+  --cia-muted: hsl(224 14% 42%);
+  --cia-line: hsl(218 22% 88%);
+  --cia-surface: #ffffff;
+  --cia-card: rgb(255 255 255 / 46%);
+  --cia-input: rgb(255 255 255 / 37%);
+  --cia-hover: rgb(255 255 255 / 81%);
+  --cia-azul: #153981;
+  --cia-azul-hover: #213359;
+  --cia-azul-ink: #ffffff;
+  --cia-ouro: hsl(41 50% 37%);
+  --cia-ok: hsl(162 36% 36%);
+  --cia-atencao: hsl(38 54% 37%);
+  --cia-erro: hsl(0 56% 48%);
+  --cia-foco: #153981;
+  --cia-selecao: hsl(220 71% 30% / 0.22);
+  --cia-sombra: 0 6px 18px rgb(15 23 42 / 9%);
+  --cia-sombra-modal: 0 20px 80px rgb(15 23 42 / 38%);
+  /* DEC-0098 — réplica literal dos tokens de vidro de `.gd-top`/`.gd-dock`/
+     `.gd-panel` (components/ui/glassy-dashboard.tsx), modo institucional
+     claro. Valores copiados sem arredondar; --cia-card/--cia-input/--cia-hover
+     acima JÁ batem com --gd-card/--gd-inner/--gd-raised institucionais
+     (mesma fórmula), por isso não duplicados aqui. --gd-rim/--gd-edge-shade/
+     --gd-card-light/--gd-pick-ink NÃO são sobrescritos pelo bloco
+     institucional da Central (ela herda o valor sépia do tema base) — réplica
+     exata inclui esse "esquecimento", não uma aproximação neutra. */
+  --cia-rim: rgb(255 253 246 / 51%);
+  --cia-edge-light: rgb(255 255 255 / 84%);
+  --cia-edge-shade: rgb(57 40 28 / 19%);
+  --cia-gloss: rgb(255 255 255 / 45%);
+  --cia-frame: rgb(255 255 255 / 23%);
+  --cia-rail: rgb(255 255 255 / 48%);
+  --cia-card-light: rgb(255 251 245 / 34%);
+  --cia-pick: #ffffff;
+  --cia-pick-ink: #241b17;
+  --cia-dark-shadow: 15 23 42;
+  /* Altura real da pílula fixa (--gd-dock-h da Central, DEC-0095/0096) — usada
+     pra reservar espaço de verdade no final de `.corpo`, nunca um padding
+     chutado. Não muda por tema (a Central também não troca por tema). */
+  --cia-dock-h: 68px;
+
+  position: relative;
+  min-block-size: 100dvh;
+  background:
+    radial-gradient(ellipse at 15% -10%, hsl(220 71% 30% / 6%), transparent 55%),
+    radial-gradient(ellipse at 85% 110%, hsl(41 50% 37% / 5%), transparent 55%),
+    hsl(216 33% 97%);
+  color: var(--cia-ink);
+  font-family: 'Manrope Variable', Manrope, system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  caret-color: var(--cia-azul);
+}
+
+:global(.dark) .raiz {
+  --cia-ink: hsl(216 28% 90%);
+  --cia-muted: hsl(220 15% 62%);
+  --cia-line: hsl(221 26% 22%);
+  --cia-surface: hsl(221 40% 11%);
+  --cia-card: rgb(17 24 39 / 53%);
+  --cia-input: rgb(30 41 59 / 49%);
+  --cia-hover: rgb(30 41 59 / 82%);
+  --cia-azul: hsl(217 62% 60%);
+  --cia-azul-hover: hsl(217 62% 68%);
+  --cia-azul-ink: hsl(222 44% 10%);
+  --cia-ouro: hsl(41 52% 58%);
+  --cia-ok: hsl(162 40% 48%);
+  --cia-atencao: hsl(41 54% 58%);
+  --cia-erro: hsl(0 60% 64%);
+  --cia-foco: hsl(217 62% 60%);
+  --cia-selecao: hsl(217 62% 60% / 0.3);
+  --cia-sombra: 0 6px 18px rgb(2 6 16 / 42%);
+  --cia-sombra-modal: 0 20px 80px rgb(2 6 16 / 64%);
+  /* Mesma réplica literal acima, modo institucional escuro — --cia-card/
+     --cia-input/--cia-hover do bloco `:global(.dark) .raiz` já batem com
+     --gd-card/--gd-inner/--gd-raised institucionais escuros. */
+  --cia-rim: rgb(255 236 212 / 31%);
+  --cia-edge-light: rgb(255 255 255 / 49%);
+  --cia-edge-shade: rgb(11 6 5 / 30%);
+  --cia-gloss: rgb(255 255 255 / 13%);
+  --cia-frame: rgb(17 24 39 / 52%);
+  --cia-rail: rgb(17 24 39 / 59%);
+  --cia-card-light: rgb(106 88 81 / 30%);
+  --cia-pick: #eef1f8;
+  --cia-pick-ink: #241b17;
+  --cia-dark-shadow: 2 6 16;
+
+  background:
+    radial-gradient(ellipse at 15% -10%, hsl(217 62% 60% / 10%), transparent 55%),
+    radial-gradient(ellipse at 85% 110%, hsl(41 52% 58% / 8%), transparent 55%),
+    hsl(222 44% 8%);
+}
+
+.raiz ::selection {
+  background: var(--cia-selecao);
+  color: var(--cia-ink);
+}
+
+.raiz :global(:focus-visible) {
+  outline: 2px solid var(--cia-foco);
+  outline-offset: 3px;
+}
+
+.raiz h1,
+.raiz h2,
+.raiz p,
+.raiz dl,
+.raiz dd,
+.raiz dt {
+  margin: 0;
+}
+
+/* ---------------------------------------------------------------- controles base */
+.botao {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-block-size: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--cia-line);
+  border-radius: 999px;
+  background: var(--cia-input);
+  color: var(--cia-ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 790;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.botao:hover {
+  background: var(--cia-hover);
+}
+.botao:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.botao svg {
+  inline-size: 15px;
+  block-size: 15px;
+  flex: none;
+}
+.botaoPrimario {
+  min-block-size: 48px;
+  border-color: transparent;
+  background: var(--cia-azul);
+  color: var(--cia-azul-ink);
+}
+.botaoPrimario:hover:not(:disabled) {
+  background: var(--cia-azul-hover);
+}
+.botaoFantasma {
+  background: transparent;
+}
+.botaoFantasma:hover {
+  background: var(--cia-hover);
+}
+
+.selo {
+  --c: var(--cia-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 790;
+  background: color-mix(in srgb, var(--c) 11%, var(--cia-input));
+  color: var(--c);
+  white-space: nowrap;
+}
+.selo i {
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.seloOk {
+  --c: var(--cia-ok);
+}
+.seloErro {
+  --c: var(--cia-erro);
+}
+.seloAzul {
+  --c: var(--cia-azul);
+}
+.seloOuro {
+  --c: var(--cia-ouro);
+}
+.seloAtencao {
+  --c: var(--cia-atencao);
+}
+
+/* ---------------------------------------------------------------- avisos de estado */
+.aviso {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--cia-line);
+  border-radius: 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.aviso svg {
+  inline-size: 17px;
+  block-size: 17px;
+  flex: none;
+  translate: 0 1px;
+}
+.avisoErro {
+  border-color: color-mix(in srgb, var(--cia-erro) 35%, var(--cia-line));
+  color: var(--cia-erro);
+  background: color-mix(in srgb, var(--cia-erro) 7%, transparent);
+}
+.avisoNeutro {
+  color: var(--cia-muted);
+}
+.avisoSucesso {
+  border-color: color-mix(in srgb, var(--cia-ok) 35%, var(--cia-line));
+  color: var(--cia-ok);
+  background: color-mix(in srgb, var(--cia-ok) 7%, transparent);
+}
+.avisoAcoes {
+  margin-inline-start: auto;
+  flex: none;
+}
+
+/* ---------------------------------------------------------------- tela de senha */
+.telaSenhaFundo {
+  display: grid;
+  place-items: center;
+  min-block-size: 100dvh;
+  padding: 24px max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left));
+}
+/* DEC-0098 — card "de entrada" leva o mesmo tratamento de vidro da nav
+   institucional (`.gd-top`/`.gd-dock`): border/gradiente/box-shadow com
+   insets duplos + blur de verdade. Geometria própria da tela de senha
+   (border-radius 23px, padding, max-width) preservada — a réplica exata é
+   da fórmula de superfície, não da forma de pílula da Dock. */
+.telaSenha {
+  display: grid;
+  gap: 22px;
+  inline-size: 100%;
+  max-inline-size: 420px;
+  padding: 30px;
+  border: 1px solid var(--cia-rim);
+  border-radius: 23px;
+  background: linear-gradient(165deg, var(--cia-gloss), transparent 32% 73%, var(--cia-gloss)), var(--cia-rail);
+  box-shadow:
+    inset 1px 1px 1px var(--cia-edge-light),
+    inset -1px -1px 1px var(--cia-edge-shade),
+    inset 0 -2px 5px var(--cia-gloss),
+    0 7px 20px rgb(var(--cia-dark-shadow) / 17%);
+  backdrop-filter: blur(15px) saturate(1.35);
+  -webkit-backdrop-filter: blur(15px) saturate(1.35);
+}
+.cadeado {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 50%;
+  background: var(--cia-input);
+  color: var(--cia-azul);
+}
+.cadeado svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+.telaSenha h1 {
+  font-size: 24px;
+  font-weight: 830;
+  letter-spacing: -0.045em;
+}
+.telaSenhaSub {
+  font-size: 12px;
+  color: var(--cia-muted);
+  margin-block-start: 6px;
+}
+
+/* ---------------------------------------------------------------- campo de formulário */
+.campo {
+  display: grid;
+  gap: 6px;
+}
+.rotulo {
+  font-size: 11px;
+  font-weight: 790;
+  letter-spacing: 0.02em;
+  color: var(--cia-muted);
+}
+.controle,
+.raiz select,
+.raiz textarea,
+.raiz input[type='text'],
+.raiz input[type='password'],
+.raiz input[type='number'] {
+  inline-size: 100%;
+  min-block-size: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--cia-line);
+  border-radius: 12px;
+  background: var(--cia-input);
+  color: var(--cia-ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+}
+.raiz textarea {
+  min-block-size: 92px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.raiz select {
+  appearance: none;
+  padding-inline-end: 40px;
+  cursor: pointer;
+}
+.seletor {
+  position: relative;
+}
+.seletor > svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 13px;
+  translate: 0 -50%;
+  inline-size: 17px;
+  block-size: 17px;
+  color: var(--cia-muted);
+  pointer-events: none;
+}
+.ajuda {
+  font-size: 11px;
+  color: var(--cia-muted);
+}
+.referencia {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cia-muted);
+  min-block-size: 44px;
+  display: flex;
+  align-items: center;
+  padding: 8px 14px;
+  border: 1px dashed var(--cia-line);
+  border-radius: 12px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.erroCampo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 790;
+  color: var(--cia-erro);
+}
+.erroCampo svg {
+  inline-size: 16px;
+  block-size: 16px;
+  flex: none;
+}
+
+/* ---------------------------------------------------------------- cabeçalho persistente */
+.cabeca {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding-block: 18px 14px;
+  padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  border-block-end: 1px solid var(--cia-line);
+  background: hsl(216 33% 97%);
+}
+:global(.dark) .cabeca {
+  background: hsl(222 44% 8%);
+}
+.cabecaNome {
+  min-inline-size: 0;
+  margin-inline-end: auto;
+}
+.cabeca h1 {
+  font-size: clamp(20px, 2.4vw, 28px);
+  font-weight: 760;
+  letter-spacing: -0.05em;
+  line-height: 1.05;
+}
+.cabeca p {
+  font-size: 11.5px;
+  color: var(--cia-muted);
+  margin-block-start: 4px;
+}
+.cabecaAcoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ---------------------------------------------------------------- corpo / seções */
+.corpo {
+  /* Reserva de espaço pela altura REAL da pílula fixa (--cia-dock-h), igual
+     `.gd-surround[data-bg="institucional"]` da Central (DEC-0095/0096) — nunca
+     um padding chutado, pra não repetir a sobreposição já corrigida lá. */
+  padding-block: 28px calc(var(--cia-dock-h) + env(safe-area-inset-bottom) + 12px);
+  padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  display: grid;
+  gap: 22px;
+}
+.secoes {
+  display: grid;
+  gap: 32px;
+  min-inline-size: 0;
+}
+/* DEC-0098 — uma seção visível por vez, em qualquer largura (antes só valia
+   >=1024px; a pílula fixa embaixo agora vale sempre, então o comportamento
+   de "só a ativa aparece" também). Cada seção vira um card de vidro SEM blur,
+   réplica literal de `.gd-panel`/`.gd-metric`/`.gd-summary` (gradiente +
+   transparência, nenhum backdrop-filter — a própria Central não usa blur
+   nos cards de conteúdo). */
+.secao {
+  display: none;
+  gap: 14px;
+  min-inline-size: 0;
+  padding: 15px 16px;
+  border: 1px solid var(--cia-rim);
+  border-radius: 20px;
+  background: linear-gradient(144deg, var(--cia-card-light), transparent 66%), var(--cia-card);
+  box-shadow:
+    inset 0 1px 1px var(--cia-edge-light),
+    inset 0 -1px 1px var(--cia-edge-shade),
+    0 6px 18px rgb(var(--cia-dark-shadow) / 9%);
+}
+.secaoAtiva {
+  display: grid;
+}
+.secao h2 {
+  font-size: 14px;
+  font-weight: 810;
+  letter-spacing: -0.024em;
+}
+.secao h2:focus-visible {
+  outline: 2px solid var(--cia-foco);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.grade {
+  display: grid;
+  gap: 14px;
+}
+.lista {
+  display: grid;
+  gap: 8px;
+}
+.pilha {
+  display: grid;
+  gap: 14px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.check input {
+  inline-size: 20px;
+  block-size: 20px;
+  accent-color: var(--cia-azul);
+  flex: none;
+}
+
+@media (min-width: 640px) {
+  .grade {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---------------------------------------------------------------- pílula de navegação (clone .gd-dock) */
+/* DEC-0098 — réplica literal de `.gd-dock`/`.gd-dock-bottom` institucional
+   (components/ui/glassy-dashboard.tsx): vidro com blur de verdade, pílula
+   fixa embaixo, centralizada, em qualquer largura — sem breakpoint lateral.
+   `max-inline-size`/`overflow-x` são a única parte NÃO extraída literalmente:
+   os títulos das 5 seções da config são bem mais longos que os nomes curtos
+   de view da Central (que nunca precisou rolar a pílula), então a pílula
+   rola horizontalmente dentro de si mesma em vez de estourar a tela — zero
+   overflow horizontal da PÁGINA, igual ao padrão já aceito pro método (§9)
+   pra tabela/código largo em overflow-x próprio. */
+.navPilula {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: max(16px, env(safe-area-inset-bottom));
+  inline-size: fit-content;
+  max-inline-size: calc(100% - 24px);
+  margin-inline: auto;
+  z-index: 20;
+  display: flex;
+  /* SEM justify-content:center: quando o conteúdo cabe (sem rolar), o
+     container já tem exatamente o tamanho do conteúdo (inline-size:
+     fit-content) e o alinhamento não muda nada visualmente. Quando NÃO
+     cabe (telas estreitas, overflow-x:auto acima), "center" centraliza o
+     TRANSBORDO em vez do conteúdo — o primeiro item (e o indicador atrás
+     dele) ficava inalcançável por scroll, sempre escondido à esquerda.
+     flex-start (padrão) deixa o primeiro item em scrollLeft:0, alcançável. */
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--cia-rim);
+  background: linear-gradient(165deg, var(--cia-gloss), transparent 32% 73%, var(--cia-gloss)), var(--cia-rail);
+  box-shadow:
+    inset 1px 1px 1px var(--cia-edge-light),
+    inset -1px -1px 1px var(--cia-edge-shade),
+    inset 0 -2px 5px var(--cia-gloss),
+    0 7px 20px rgb(var(--cia-dark-shadow) / 17%);
+  backdrop-filter: blur(15px) saturate(1.35);
+  -webkit-backdrop-filter: blur(15px) saturate(1.35);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.navPilula::-webkit-scrollbar {
+  display: none;
+}
+.navIndicador {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  visibility: hidden;
+  border-radius: 999px;
+  background: var(--cia-pick);
+  box-shadow: inset 0 1px 0 white, 0 2px 7px rgb(var(--cia-dark-shadow) / 16%);
+}
+/* `prefers-reduced-motion: reduce` NÃO precisa de guard local aqui: o
+   `@media (prefers-reduced-motion: reduce) { *, *::before, *::after {
+   transition-duration: .001ms !important; ... } }` de `app/globals.css`
+   (importado por `app/layout.tsx`, raiz de toda rota) já neutraliza esta
+   transição — confirmado via `getComputedStyle` sob emulação de
+   `prefers-reduced-motion: reduce`: `transitionDuration` cai pra `1e-06s`.
+   Mesma dependência que `.trilha`/`.bolinha`/`.medidorFundo` já usam neste
+   arquivo, sem guard próprio — consistente, não uma lacuna desta seção. */
+.navIndicador[data-ready='true'] {
+  visibility: visible;
+  transition:
+    transform 0.36s cubic-bezier(0.24, 0.89, 0.26, 1),
+    width 0.36s cubic-bezier(0.24, 0.89, 0.26, 1),
+    height 0.36s cubic-bezier(0.24, 0.89, 0.26, 1);
+}
+.navItem {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  gap: 6px;
+  justify-content: center;
+  align-items: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cia-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.navItem[aria-current='page'] {
+  color: var(--cia-pick-ink);
+}
+.navItem:not([aria-current='page']):hover {
+  background: var(--cia-input);
+}
+
+/* ---------------------------------------------------------------- interruptor (kill switch) */
+.interruptorLinha {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.interruptor {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  padding: 0 14px 0 6px;
+  border: 1px solid var(--cia-line);
+  border-radius: 999px;
+  background: var(--cia-input);
+  color: var(--cia-ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 790;
+  cursor: pointer;
+}
+.interruptor:disabled {
+  cursor: progress;
+  opacity: 0.75;
+}
+.trilha {
+  inline-size: 38px;
+  block-size: 22px;
+  border-radius: 999px;
+  background: var(--cia-line);
+  position: relative;
+  flex: none;
+  transition: background 160ms ease-out;
+}
+.bolinha {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: 50%;
+  background: var(--cia-surface);
+  transition: translate 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.interruptorLigado .trilha {
+  background: var(--cia-ok);
+}
+.interruptorLigado .bolinha {
+  translate: 16px 0;
+}
+.interruptorLinha p {
+  font-size: 11.5px;
+  color: var(--cia-muted);
+  max-inline-size: 48ch;
+}
+
+/* ---------------------------------------------------------------- medidores de limite */
+.medidores {
+  display: grid;
+  gap: 14px;
+}
+.medidor {
+  display: grid;
+  gap: 5px;
+}
+.medidor dt {
+  font-size: 11px;
+  font-weight: 790;
+  color: var(--cia-muted);
+}
+.medidorCorpo {
+  display: grid;
+  gap: 5px;
+}
+.medidorTrilho {
+  block-size: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cia-azul) 16%, var(--cia-input));
+  overflow: hidden;
+}
+.medidorFundo {
+  display: block;
+  block-size: 100%;
+  border-radius: 999px;
+  background: var(--cia-azul);
+  transition: inline-size 200ms ease-out;
+}
+.medidorFundoAtencao {
+  background: var(--cia-atencao);
+}
+.medidorValor {
+  font-size: 12px;
+  font-weight: 790;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- registros: filtro, abas, tabela */
+.registrosTopo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.filtro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 14px;
+  padding-block-end: 14px;
+}
+.campoLinha {
+  flex: 1 1 170px;
+  min-inline-size: 0;
+}
+.conta {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cia-muted);
+  margin-inline-start: auto;
+  padding-block-end: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.abas {
+  display: flex;
+  gap: 8px;
+  border-block-end: 1px solid var(--cia-line);
+}
+.aba {
+  min-block-size: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  background: transparent;
+  color: var(--cia-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 790;
+  cursor: pointer;
+}
+.aba:hover {
+  color: var(--cia-ink);
+}
+.abaAtiva {
+  color: var(--cia-ink);
+  border-block-end-color: var(--cia-azul);
+}
+.painelAba {
+  display: grid;
+  gap: 14px;
+  padding-block-start: 16px;
+}
+
+.tabelaEnvoltorio {
+  overflow-x: auto;
+}
+.tabela {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.tabela caption {
+  text-align: start;
+  font-size: 11px;
+  color: var(--cia-muted);
+  padding-block-end: 8px;
+}
+.tabela th,
+.tabela td {
+  text-align: start;
+  vertical-align: top;
+  padding: 8px 12px 8px 0;
+  border: 0;
+  border-block-end: 1px solid var(--cia-line);
+}
+.tabela thead th {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cia-muted);
+  white-space: nowrap;
+  border-block-end: 1px solid var(--cia-line);
+}
+.tabela tbody th {
+  font-size: 11.5px;
+  font-weight: 790;
+  white-space: nowrap;
+}
+.tabela td {
+  font-size: 11.5px;
+}
+.tabela tbody tr:last-child th,
+.tabela tbody tr:last-child td {
+  border-block-end: 0;
+}
+.canal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.canal svg {
+  inline-size: 13px;
+  block-size: 13px;
+  color: var(--cia-muted);
+}
+.vazio {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  padding-block: 32px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cia-muted);
+}
+.vazio svg {
+  inline-size: 26px;
+  block-size: 26px;
+  stroke-width: 1.5px;
+}
+
+/* abaixo de 768px: a mesma tabela vira lista de cartões — nenhuma rolagem
+   horizontal na página (o `overflow-x:auto` acima só cobriria telas MAIORES). */
+@media (max-width: 767.98px) {
+  .tabela,
+  .tabela thead,
+  .tabela tbody,
+  .tabela tr,
+  .tabela th,
+  .tabela td {
+    display: block;
+  }
+  .tabela thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .tabela tbody tr {
+    display: grid;
+    gap: 5px;
+    padding: 14px;
+    margin-block-end: 8px;
+    border: 1px solid var(--cia-line);
+    border-radius: 14px;
+  }
+  .tabela tbody tr > th,
+  .tabela tbody tr > td {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 8px;
+    padding: 0;
+    white-space: normal;
+    border-block-end: 0;
+  }
+  .tabela tbody tr > th::before,
+  .tabela tbody tr > td::before {
+    content: attr(data-rotulo);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--cia-muted);
+  }
+  .conta {
+    margin-inline-start: 0;
+  }
+}
+
+@media (min-width: 768px) {
+  .tabela thead th {
+    position: sticky;
+    inset-block-start: 0;
+    background: hsl(216 33% 97%);
+    z-index: 1;
+  }
+  :global(.dark) .tabela thead th {
+    background: hsl(222 44% 8%);
+  }
+}
+
+.carregarMais {
+  justify-self: start;
+}
+
+/* ---------------------------------------------------------------- acessibilidade: guard de vidro */
+/* DEC-0098 — réplica literal do guard combinado da Central (mesmo seletor de
+   3 condições de `glassy-dashboard.tsx`): sob redução de transparência,
+   mais contraste ou modo de alto contraste forçado, todo elemento "de vidro"
+   (com ou sem blur) vira fundo sólido e o blur some — nunca cor/legibilidade
+   dependendo só da transparência. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .navPilula,
+  .telaSenha,
+  .secao {
+    background: var(--cia-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

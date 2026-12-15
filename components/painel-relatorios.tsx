@@ -1,11 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AssistenteFlutuante } from '@/components/assistente-flutuante';
 import { CarteiraRealPanel } from '@/components/carteira-real-panel';
 import GlassyDashboard from '@/components/ui/glassy-dashboard';
-import type { ContextoCarteira } from '@/lib/assistente-stub';
 import { calcularMetricasCarteira, type ResultadoCarteiraApi } from '@/lib/carteira-metricas';
+import { listarWidgetsIA, removerWidgetIA } from '@/lib/ia-cliente';
+import type { CarteiraContextoIA, WidgetIA } from '@/lib/ia-tipos';
+
+/** Mesmo cliente de teste fixo de `app/api/carteira/route.ts` (LUPO, código
+ * 8427 — HARDCODED por enquanto, DEC-0088/ADR-0005). A IA (DEC-0093) só
+ * responde sobre a carteira já carregada em tela; o "código do cliente" que
+ * ela recebe é este mesmo valor, não uma nova fonte. */
+const CODIGO_CLIENTE_TESTE_FIXO = '8427';
 
 // Mesma lógica de `components/ui/glassy-dashboard-demo.tsx` (useWorkspaceTheme):
 // o `GlassyDashboard` gerencia seu próprio `data-theme` internamente e só recebe o
@@ -37,6 +44,55 @@ export function PainelRelatorios() {
   const [carregandoCarteira, setCarregandoCarteira] = useState(false);
   const temaEscuro = useTemaDoWorkspace();
 
+  // Painel de IA (DEC-0093): aberto/fechado pelo `gd-ask` dentro do
+  // `GlassyDashboard`, mas o componente em si (`AssistenteFlutuante`) é
+  // renderizado aqui, como sempre foi o FAB antigo.
+  const [assistenteAberto, setAssistenteAberto] = useState(false);
+  const [widgetsIA, setWidgetsIA] = useState<WidgetIA[]>([]);
+  // Só os ids confirmados NESTA sessão recebem o realce de "widget novo" —
+  // os hidratados pelo GET abaixo não devem piscar a cada reload de página.
+  const [idsNovosWidgetsIA, setIdsNovosWidgetsIA] = useState<ReadonlySet<string>>(() => new Set());
+
+  // Hidrata os widgets já confirmados ao carregar a página (passo 3 do
+  // briefing). Falha aqui (backend ainda não mergeado, 404/erro de rede) não
+  // pode quebrar a Central inteira — só fica sem widget nenhum da IA, os 9
+  // cards fixos continuam normais; por isso o catch só avisa no console, sem
+  // propagar pro estado "indisponível" do painel de chat (o usuário nem abriu
+  // o painel ainda).
+  useEffect(() => {
+    let cancelado = false;
+    listarWidgetsIA()
+      .then((widgets) => {
+        if (!cancelado) setWidgetsIA(widgets);
+      })
+      .catch((erro: unknown) => {
+        if (!cancelado) console.warn('Não foi possível carregar os widgets da IA ainda.', erro);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, []);
+
+  function aoWidgetConfirmado(widget: WidgetIA) {
+    setWidgetsIA((atual) => [...atual, widget]);
+    setIdsNovosWidgetsIA((atual) => new Set(atual).add(widget.id));
+  }
+
+  // Único lugar que chama `DELETE /api/ia/widgets/:id` — tanto o "Desfazer" do
+  // painel de chat quanto o botão de remover do próprio card (dentro do
+  // `GradeComando`) chamam esta função, nunca a API direto, pra nunca disparar
+  // a mesma remoção duas vezes.
+  const removerWidgetIaDaCentral = useCallback(async (id: string) => {
+    await removerWidgetIA(id);
+    setWidgetsIA((atual) => atual.filter((widget) => widget.id !== id));
+    setIdsNovosWidgetsIA((atual) => {
+      if (!atual.has(id)) return atual;
+      const copia = new Set(atual);
+      copia.delete(id);
+      return copia;
+    });
+  }, []);
+
   // O `GlassyDashboard` é o único controle de tema desta página (não existe outro
   // switcher que grave a classe `dark`/cookie `theme`) — sem repassar pro `<html>`,
   // o `<body>` (e a faixa do `pb-24` abaixo do dashboard, fora do `.gd-app`) ficam
@@ -58,14 +114,21 @@ export function PainelRelatorios() {
     [resultadoCarteira],
   );
 
-  const contextoCarteira: ContextoCarteira | undefined =
+  // Contexto que vai pro back-end em toda chamada de IA (`POST
+  // /api/ia/perguntar`/`voz/sessao`) — `null` enquanto nenhuma carteira foi
+  // carregada (DEC-0093 item 2: a IA lê o estado já carregado, nunca dispara
+  // consulta nova). `linhas` só entra quando a carteira está pronta, porque
+  // é a mesma lista que pode ter dezenas de milhares de linhas — não faz
+  // sentido mandar sem metricas também prontas.
+  const contextoCarteiraIA: CarteiraContextoIA | null =
     metricasCarteira && resultadoCarteira
       ? {
-          nome: resultadoCarteira.nome,
-          totalTitulos: metricasCarteira.totalTitulos,
-          valorTotalSaldo: metricasCarteira.valorTotalSaldoDevedor,
+          codigoCliente: CODIGO_CLIENTE_TESTE_FIXO,
+          nomeCliente: resultadoCarteira.nome,
+          metricas: metricasCarteira,
+          linhas: linhasCarteira,
         }
-      : undefined;
+      : null;
 
   return (
     // Sem `bg-background`/padding aqui: qualquer margem neste wrapper (inclusive um
@@ -75,9 +138,9 @@ export function PainelRelatorios() {
     // correção anterior, e depois a faixa de baixo que sobrou mesmo após tirar o
     // padding geral. O próprio `.gd-surround` (modo institucional) já reserva
     // espaço embaixo pra barra de navegação fixa (`padding-block-end: calc(88px +
-    // safe-area)`), e essa mesma reserva também cobre o botão flutuante do
-    // assistente, que é `position: fixed` e não participa do fluxo — não precisa
-    // de padding nenhum aqui fora.
+    // safe-area)`). O painel de IA (`AssistenteFlutuante`, DEC-0093) é um
+    // `<dialog>` nativo `position: fixed` e também não participa do fluxo —
+    // não precisa de padding nenhum aqui fora.
     <div className="flex min-h-dvh flex-col">
       <GlassyDashboard
         workspaceName="Dashboard Grupo ABE"
@@ -94,9 +157,19 @@ export function PainelRelatorios() {
           carregando: carregandoCarteira,
           erro: resultadoCarteira?.erro ?? null,
         }}
+        onAskIA={() => setAssistenteAberto(true)}
+        widgetsIA={widgetsIA}
+        idsNovosWidgetsIA={idsNovosWidgetsIA}
+        onRemoverWidgetIA={removerWidgetIaDaCentral}
       />
 
-      <AssistenteFlutuante contextoCarteira={contextoCarteira} />
+      <AssistenteFlutuante
+        contextoCarteira={contextoCarteiraIA}
+        aberto={assistenteAberto}
+        aoFechar={() => setAssistenteAberto(false)}
+        aoWidgetConfirmado={aoWidgetConfirmado}
+        aoWidgetDesfeito={removerWidgetIaDaCentral}
+      />
     </div>
   );
 }

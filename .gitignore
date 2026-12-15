@@ -30,3 +30,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# estado em disco da feature de IA (DEC-0093) — config/widgets/log de auditoria,
+# nunca versionado (pode conter transcrição de conversa real)
+/data/ia/

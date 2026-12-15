@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, type MouseEvent } from "react";
+import { useId, useMemo, useState, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, type MouseEvent } from "react";
 
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Box, CircleDollarSign, Clock3, Download, Ellipsis, Eye, Filter, Globe, ListChecks, Search, ShieldCheck, ShoppingBag, TriangleAlert, Users, Zap, ArrowDownToLine, BarChart3, Bell, BriefcaseBusiness, ChevronRight, Command, LayoutDashboard, Moon, Sun, TrendingUp, X } from "lucide-react";
 
@@ -17,6 +17,10 @@ import { formatarMoeda, type MetricasCarteira } from "@/lib/carteira-metricas";
 import { CHAVE_IDIOMA_LOCALSTORAGE, dicionarios, type Dicionario, type Idioma } from "@/components/ui/glassy-dashboard-i18n";
 
 import { GradeComando, type ItemGradeComando } from "@/components/ui/glassy-dashboard-grade";
+
+import { AssistenteIaWidgetCard } from "@/components/ui/assistente-ia-widget-card";
+
+import type { WidgetIA } from "@/lib/ia-tipos";
 
 
 
@@ -56,6 +60,21 @@ export interface GlassyDashboardProps {
    * `<html>`/`<body>` nunca sabem que o usuário trocou pro escuro e a área reservada
    * pelo `pb-24` (fora do `.gd-app`) fica clara mesmo com o dashboard no escuro. */
   onThemeChange?: (theme: "light" | "dark") => void;
+  /** DEC-0093: o `gd-ask` vira o gatilho do painel de IA — quando presente,
+   * troca a função antiga de busca/seletor de views neste botão. Ausente
+   * (demo/`glassy-dashboard-demo.tsx`), mantém `QuickActions` como sempre. */
+  onAskIA?: () => void;
+  /** Widgets que a IA já criou (hidratados via `GET /api/ia/widgets` ou
+   * confirmados nesta sessão) — entram como itens adicionais do `GradeComando`,
+   * junto dos 9 cards fixos (`LAYOUT_PADRAO_COMANDO`, inalterado). Só tem efeito
+   * em modo institucional, onde o `GradeComando` é usado. */
+  widgetsIA?: WidgetIA[];
+  /** Ids de `widgetsIA` confirmados NESTA sessão (não hidratados no load) —
+   * só esses recebem o realce de borda de "widget novo". */
+  idsNovosWidgetsIA?: ReadonlySet<string>;
+  /** Remove de verdade um widget da IA (`DELETE /api/ia/widgets/:id`) — chamado
+   * pelo botão de remover do próprio card. */
+  onRemoverWidgetIA?: (id: string) => Promise<void>;
 }
 
 const studioPhoto = "https://cdn.21st.dev/assets/mirror/ea/ea9270b3b7246283219ac52fa77a1213e9d1efb285d76348d3620609ba6cefa7.jpg";
@@ -153,6 +172,28 @@ const dashboardStyles = `
      modais renderizavam com fundo creme enquanto o resto do dashboard já estava
      neutro, dando a impressão de dois sistemas de cor na mesma tela. */
   --gd-surface: #ffffff;
+  /* DEC-0094 — retinte institucional completo: o resto da paleta ainda
+     herdava a tinta sepia do template de demo (--gd-ink, --gd-muted,
+     --gd-primary/-ink, --gd-line, --gd-grid, --gd-graph-ink, --gd-focus,
+     --gd-coral/-teal/-ochre, --gd-dark-shadow). Valores literais da decisão. */
+  --gd-ink: hsl(221 45% 15%);
+  --gd-muted: hsl(224 14% 42%);
+  --gd-line: hsl(218 22% 88%);
+  --gd-grid: hsl(218 22% 88%);
+  --gd-primary: #153981;
+  --gd-primary-ink: #ffffff;
+  --gd-graph-ink: hsl(221 45% 15%);
+  --gd-focus: #153981;
+  /* Série do sistema de gráficos (PROJECT-DESIGN §6): slots 2/3/4 validados
+     (dourado/teal/coral); o slot 1 (azul) já é --gd-primary acima. */
+  --gd-coral: #B2432A;
+  --gd-teal: #00806A;
+  --gd-ochre: #9A7A24;
+  --gd-dark-shadow: 15 23 42;
+  /* DEC-0095 — altura real da Dock institucional (trilha inferior, sempre
+     centralizada embaixo em qualquer largura), usada pra reservar espaço de
+     verdade em vez de um padding chutado (ver .gd-surround abaixo). */
+  --gd-dock-h: 68px;
 }
 .gd-app[data-bg="institucional"][data-theme="dark"] {
   background:
@@ -174,6 +215,19 @@ const dashboardStyles = `
      institucional. Um tom levemente mais claro que o fundo da página
      (hsl(222 44% 8%)), coerente com os outros --gd-* trocados aqui. */
   --gd-surface: hsl(221 40% 11%);
+  /* DEC-0094 — mesmo retinte do bloco claro acima, valores do escuro institucional. */
+  --gd-ink: hsl(216 28% 90%);
+  --gd-muted: hsl(220 15% 62%);
+  --gd-line: hsl(221 26% 22%);
+  --gd-grid: hsl(221 26% 22%);
+  --gd-primary: hsl(217 62% 60%);
+  --gd-primary-ink: hsl(222 44% 10%);
+  --gd-graph-ink: hsl(216 28% 90%);
+  --gd-focus: hsl(217 62% 60%);
+  --gd-coral: #CC5A44;
+  --gd-teal: #0E9C7E;
+  --gd-ochre: #B38B2C;
+  --gd-dark-shadow: 2 6 16;
 }
 
 .gd-app *, .gd-app *::before, .gd-app *::after { box-sizing: border-box; }
@@ -213,7 +267,10 @@ const dashboardStyles = `
 }
 .gd-app[data-bg="institucional"] .gd-surround {
   inline-size: calc(100% - 32px);
-  padding-block: 16px calc(88px + env(safe-area-inset-bottom));
+  /* DEC-0095 — reserva de espaço amarrada à altura real da Dock (--gd-dock-h),
+     nunca um valor chutado. Vale em qualquer largura: a Dock institucional é
+     sempre a barra inferior centralizada (ver .gd-dock-side abaixo). */
+  padding-block: 16px calc(var(--gd-dock-h) + env(safe-area-inset-bottom) + 12px);
 }
 .gd-top, .gd-dock {
   border: 1px solid var(--gd-rim);
@@ -388,6 +445,12 @@ const dashboardStyles = `
   min-block-size: 40px; padding: 7px 12px;
   font-size: 11.5px; font-weight: 790; line-height: 1.2; border-radius: 999px;
   border: 1px solid transparent;
+  /* Deixa o botão encolher abaixo do próprio min-content quando o pai é um
+     grid/flex que já reserva espaço de sobra pro texto quebrar linha (ex.
+     .gd-balance-actions em telas estreitas) — sem isto, o default
+     min-width: auto do item ainda recusava ir abaixo do texto+ícone numa
+     linha só. */
+  min-inline-size: 0;
 }
 .gd-primary { background: var(--gd-primary); color: var(--gd-primary-ink); }
 .gd-secondary { background: var(--gd-raised); border-color: var(--gd-rim); color: var(--gd-ink); }
@@ -482,7 +545,12 @@ const dashboardStyles = `
 .gd-unit { border-radius: 6px; padding: 4px 6px; background: var(--gd-raised); font-size: 10px; font-weight: 810; }
 .gd-balance-number { font-size: clamp(24px, 6.5cqw, 57px); font-weight: 820; letter-spacing: -.077em; line-height: 1.02; overflow-wrap: anywhere; }
 .gd-balance-change { margin-block-start: 7px; }
-.gd-balance-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-block: 13px 12px; }
+/* minmax(0, 1fr) em vez de 1fr puro (mesmo motivo do .gd-grade-pilha
+   acima): "1fr" sozinho equivale a minmax(auto, 1fr) — o piso "auto" dos
+   dois botões ("Ver tendências"/"Ver métricas", texto + ícone sem quebra)
+   é o que empurrava a largura do cartão "Saldo devedor total" (e, por
+   consequência, a pilha mobile inteira) além do viewport em 320/360/390px. */
+.gd-balance-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; margin-block: 13px 12px; }
 .gd-streams { display: flex; border-radius: 12px; background: var(--gd-inner); padding: 10px 2px; }
 .gd-streams div { flex: 1; min-inline-size: 0; padding: 0 7px; }
 .gd-streams div + div { border-inline-start: 1px solid var(--gd-line); }
@@ -642,6 +710,14 @@ const dashboardStyles = `
   justify-content: center;
   z-index: 20;
 }
+/* DEC-0095 revertida (usuário reportou regressão: menu saiu do centro-inferior
+   pra lateral) — a Dock institucional volta a ser sempre a barra inferior
+   centralizada, em qualquer largura de tela. O trilho lateral (gd-dock-side)
+   nunca aparece em modo institucional. A reserva de espaço de verdade (o
+   motivo original da DEC-0095, amarrada a --gd-dock-h em vez de um valor
+   chutado) continua valendo sempre — ver .gd-surround acima — porque é
+   ortogonal à posição do Dock. */
+.gd-app[data-bg="institucional"] .gd-dock-side { display: none; }
 .gd-dock a {
   z-index: 1; position: relative; display: flex; gap: 6px; justify-content: center; align-items: center;
   min-inline-size: 44px; min-block-size: 44px; padding: 0 13px; border-radius: 999px;
@@ -732,6 +808,14 @@ const dashboardStyles = `
   .gd-dock-bottom .gd-dock-text { display: none; }
   .gd-dock-bottom .gd-dock-short { display: inline; }
   .gd-footer { padding-top: 9px; }
+  /* .gd-view-actions já tinha flex-wrap: wrap, mas .gd-period (grupo
+     "Últimos 7/30/90 dias") é UM item desse flex — um inline-flex próprio,
+     sem wrap, com 3 botões white-space: nowrap. Em telas bem estreitas
+     (320/360px) os 3 juntos não cabem numa linha só e empurravam a largura
+     da página inteira além do viewport. Deixa o grupo quebrar em 2 linhas
+     em vez de forçar a largura — cada botão sozinho cabe tranquilo mesmo
+     na tela mais estreita suportada (320px). */
+  .gd-period { flex-wrap: wrap; justify-content: center; }
   .gd-period button { min-block-size: 41px; }
   .gd-primary, .gd-secondary { min-block-size: 44px; }
 }
@@ -776,7 +860,27 @@ const dashboardStyles = `
 }
 .gd-app[data-bg="institucional"] .gd-grade-pilha {
   display: grid;
+  /* minmax(0, 1fr) (não só "1fr"/auto implícito) — sem isto, a única coluna
+     implícita deste grid (pilha mobile, abaixo de LARGURA_MINIMA_DESKTOP) se
+     dimensiona pelo min-content do item MAIS largo (ex. os dois botões lado a
+     lado de "Saldo devedor total", .gd-balance-actions), que pode exceder a
+     largura real do viewport em telas estreitas (320/360/390px) — overflow
+     é visible por padrão, então o excesso aparece como overflow horizontal
+     da PÁGINA inteira (scrollWidth > clientWidth), não só deste cartão.
+     Mesmo padrão já usado em todo o resto deste arquivo (.gd-command-grid,
+     .gd-metric-grid, .gd-lanes, etc.) — aqui estava faltando. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+}
+/* Item da pilha mobile (gd-grade-pilha-item, glassy-dashboard-grade.tsx):
+   min-inline-size: 0 pelo mesmo motivo do comentário acima — o
+   minmax(0, 1fr) consertou o limite da COLUNA, mas cada item ainda tinha
+   min-width: auto (default), que no Grid resolve pro min-content do próprio
+   item; sem isto aqui também, o item (e o conteúdo do card lá dentro, ex.
+   .gd-balance-actions) ainda recusava encolher abaixo do próprio
+   min-content antes de poder quebrar linha/truncar. */
+.gd-app[data-bg="institucional"] .gd-grade-pilha-item {
+  min-inline-size: 0;
 }
 .gd-app[data-bg="institucional"] .gd-grade-item[data-editando="true"] {
   cursor: grab;
@@ -1417,12 +1521,15 @@ const LAYOUT_PADRAO_COMANDO: Layout = [
   { i: "recent-activity", x: 4, y: 22, w: 8, h: 22 },
 ];
 
-function CommandView({ period, open, carteira, t, institucional }: {
+function CommandView({ period, open, carteira, t, institucional, widgetsIA, idsNovosWidgetsIA, onRemoverWidgetIA }: {
   period: Period;
   open: (view: View) => void;
   carteira?: GlassyDashboardProps["carteira"];
   t: Dicionario | null;
   institucional: boolean;
+  widgetsIA?: WidgetIA[];
+  idsNovosWidgetsIA?: ReadonlySet<string>;
+  onRemoverWidgetIA?: (id: string) => Promise<void>;
 }) {
   const stats = analytics[period];
   const estado = estadoCarteira(carteira);
@@ -1518,7 +1625,15 @@ function CommandView({ period, open, carteira, t, institucional }: {
       { id: "approvals", node: painelApprovals, titulo: "Approvals", minW: 2, minH: 8 },
       { id: "recent-activity", node: painelRecentActivity, titulo: "Recent activity", minW: 3, minH: 21 },
     ];
-    return <GradeComando items={itensComando} layoutPadrao={LAYOUT_PADRAO_COMANDO} />;
+
+    return (
+      <CommandViewComIA
+        itensFixos={itensComando}
+        widgetsIA={widgetsIA}
+        idsNovosWidgetsIA={idsNovosWidgetsIA}
+        onRemoverWidgetIA={onRemoverWidgetIA}
+      />
+    );
   }
 
   return <div className="gd-command-grid">
@@ -1528,6 +1643,45 @@ function CommandView({ period, open, carteira, t, institucional }: {
     <div className="gd-command-side">{painelAutomationCapacity}{painelApprovals}</div>
     {painelRecentActivity}
   </div>;
+}
+
+/** Separado de `CommandView` só pra poder chamar `useMemo` sem violar as Regras
+ * de Hooks (`CommandView` decide ESTE componente vs. o `return` não-institucional
+ * acima com um `if` — um hook não pode morar depois dele). Memoiza
+ * `itensIA`/`layoutPadrao` por identidade de `widgetsIA`: sem isto,
+ * `layoutPadrao` nasceria um array NOVO em todo re-render de `CommandView`
+ * (mesmo sem nenhum widget da IA mudar), e isso reabriria sem necessidade os
+ * efeitos de `GradeComando` que dependem de `layoutPadrao` (leitura do
+ * localStorage, reconciliação) — no mínimo desperdício de trabalho, na pior
+ * hipótese um arrasto em andamento voltando pro layout salvo no meio do gesto. */
+function CommandViewComIA({ itensFixos, widgetsIA, idsNovosWidgetsIA, onRemoverWidgetIA }: {
+  itensFixos: ItemGradeComando[];
+  widgetsIA?: WidgetIA[];
+  idsNovosWidgetsIA?: ReadonlySet<string>;
+  onRemoverWidgetIA?: (id: string) => Promise<void>;
+}) {
+  // Só `itensIA`/`layoutPadrao` são memoizados por `widgetsIA` — `itensFixos`
+  // entra direto (sem memo) porque PRECISA refletir dado novo a cada render
+  // (ex.: saldo/valor pago atualizando depois de carregar a carteira); memoizar
+  // o array combinado por `widgetsIA` deixaria os 9 cards fixos presos no
+  // conteúdo do primeiro render em que algum widget da IA mudou.
+  const { itensIA, layoutPadrao } = useMemo(() => {
+    // Sem `onRemoverWidgetIA` (uso institucional sem a plumbing da IA) não
+    // entra nenhum widget — nunca um card sem botão de remover funcional.
+    const widgetsProntos = onRemoverWidgetIA ? (widgetsIA ?? []) : [];
+    const itensIA: ItemGradeComando[] = widgetsProntos.map(widget => ({
+      id: `ia-${widget.id}`,
+      titulo: widget.titulo,
+      node: <AssistenteIaWidgetCard widget={widget} novo={idsNovosWidgetsIA?.has(widget.id)} aoRemover={onRemoverWidgetIA!} />,
+    }));
+    const layoutIA: Layout = widgetsProntos.map(widget => ({ i: `ia-${widget.id}`, x: widget.x, y: widget.y, w: widget.w, h: widget.h }));
+    return {
+      itensIA,
+      layoutPadrao: layoutIA.length > 0 ? [...LAYOUT_PADRAO_COMANDO, ...layoutIA] : LAYOUT_PADRAO_COMANDO,
+    };
+  }, [widgetsIA, idsNovosWidgetsIA, onRemoverWidgetIA]);
+
+  return <GradeComando items={[...itensFixos, ...itensIA]} layoutPadrao={layoutPadrao} />;
 }
 
 function AnalyticsMetrics({ period, trend, carteira, t }: { period: Period; trend?: boolean; carteira?: GlassyDashboardProps["carteira"]; t: Dicionario | null }) {
@@ -1841,6 +1995,10 @@ function GlassyDashboard({
   logoSrc,
   topBarExtra,
   onThemeChange,
+  onAskIA,
+  widgetsIA,
+  idsNovosWidgetsIA,
+  onRemoverWidgetIA,
 }: GlassyDashboardProps = {}) {
   const [view, setView] = useState<View>(routeFromHash);
   const [active, setActive] = useState(view);
@@ -1976,7 +2134,7 @@ function GlassyDashboard({
               redundante agora que o nome já é "Dashboard Grupo ABE". Demo
               (glassy-dashboard-demo.tsx) continua com as duas linhas de sempre. */}
           <div><strong>{workspaceName}</strong>{!institucional && <small>Workspace</small>}</div></div>
-        <button type="button" className="gd-ask" aria-label={t ? t.ariaBuscarViews(workspaceName) : "Search " + workspaceName + " views"} onClick={() => setModal("search")}>
+        <button type="button" className="gd-ask" aria-label={t ? t.ariaBuscarViews(workspaceName) : "Search " + workspaceName + " views"} onClick={() => (onAskIA ? onAskIA() : setModal("search"))}>
           <span className="gd-orb" aria-hidden="true" /><span className="gd-prompt" key={view}>{textoAtual.prompt}</span><Search aria-hidden="true" className="gd-ask-search" />
         </button>
         <div className="gd-top-actions">
@@ -2018,7 +2176,7 @@ function GlassyDashboard({
               </div>
             </header>
             <div className="gd-content" ref={content} key={view} data-view={view}>
-              {view === "command" && <CommandView period={period} open={selectView} carteira={carteira} t={t} institucional={institucional} />}
+              {view === "command" && <CommandView period={period} open={selectView} carteira={carteira} t={t} institucional={institucional} widgetsIA={widgetsIA} idsNovosWidgetsIA={idsNovosWidgetsIA} onRemoverWidgetIA={onRemoverWidgetIA} />}
               {(view === "trends" || view === "metrics") && <AnalyticsView period={period} type={view} download={downloadReport} carteira={carteira} t={t} />}
               {view === "operations" && <OperationsView work={work} inspect={inspect} t={t} />}
             </div>

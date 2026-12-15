@@ -8,8 +8,10 @@ import {
   calcWH,
   calcXY,
   cloneLayout,
+  getFirstCollision,
   getLayoutItem,
-  moveElement,
+  resolveCompactionCollision,
+  sortLayoutItemsByRowCol,
   verticalCompactor,
   type Layout,
   type LayoutItem,
@@ -23,7 +25,8 @@ import { Maximize2, Pencil } from 'lucide-react';
 // (`react-grid-layout/legacy` + `WidthProvider`) como "não fluida". A matemática
 // de grade (pixel↔célula, colisão, compactação) continua reaproveitada da MESMA
 // lib, só que via `react-grid-layout/core` (funções puras, sem o componente
-// React) — ver `moveElement`/`verticalCompactor`/`calcXY`/`calcWH` abaixo.
+// React) — ver `resolverColisoesSemFecharLacuna`/`verticalCompactor`/`calcXY`/
+// `calcWH` abaixo.
 
 /** Chave de persistência do arranjo customizado da Central de Comando (só
  * institucional). Guarda apenas posição/tamanho (i, x, y, w, h) de cada card —
@@ -130,17 +133,23 @@ const PASSO_RESIZE_POR_TECLA: Record<string, readonly [number, number]> = {
  * compactação vertical comum já faria) e, se alguma dessas colunas estiver
  * mais baixa que esse andar, estica o item que hoje termina ali até alcançá-lo.
  *
- * IMPORTANTE — só chamar isto UMA VEZ, no COMMIT final de um gesto (soltar o
- * ponteiro, ou cada tecla já é um commit discreto), nunca a cada `pointermove`
- * durante um arrasto/resize ainda em andamento. Achado ao vivo (não só lendo o
- * código): um card cujo span de colunas cruza DUAS "zonas" ao mesmo tempo (ex.
+ * IMPORTANTE — isto fecha LACUNA (vão vazio), não é prevenção de colisão.
+ * Pra deixar o usuário arrumar os cards do jeito que quiser durante a edição
+ * (inclusive com espaços vazios de propósito), só chamar isto em dois
+ * momentos: na reconciliação de `layoutPadrao` (uma vez por mudança de
+ * conjunto de ids, não por frame) e no clique em "Concluir edição"
+ * (`aoCliclarBotaoEdicao`) — NUNCA a cada `pointermove`/tecla de um
+ * arrasto/resize/nudge ainda em andamento. Ao vivo, a única coisa que roda é
+ * prevenção de colisão (`resolverColisoesSemFecharLacuna`), que empurra
+ * quem colidiria de verdade mas nunca fecha vão nenhum. Achado ao vivo (não
+ * só lendo o código, de uma tentativa anterior de chamar isto por commit de
+ * gesto): um card cujo span de colunas cruza DUAS "zonas" ao mesmo tempo (ex.
  * arrastado pra uma posição que bate em colunas de duas pilhas diferentes)
  * pode ficar maior que as duas por causa do próprio esticamento — chamando de
  * novo a cada frame do arrasto, ele mesmo vira "o mais alto" na rodada
  * seguinte, puxa tudo pra baixo de novo, fica ainda mais alto, e por aí vai:
- * um ciclo de realimentação sem fim. Chamado só uma vez por commit, o pior
- * caso é um único ajuste a mais (nunca um ciclo), e o próximo commit (se o
- * usuário continuar mexendo) parte de um estado já estável. */
+ * um ciclo de realimentação sem fim. Chamado só uma vez (ao concluir a
+ * edição), o pior caso é um único ajuste a mais (nunca um ciclo). */
 function fecharBuracos(layout: Layout, cols = COLUNAS_GRID_COMANDO): Layout {
   const base = cloneLayout(layout);
   const ordenado = [...base].sort((a, b) => (a.y - b.y) || (a.x - b.x));
@@ -210,28 +219,80 @@ function fecharBuracosSeguro(layout: Layout, cols = COLUNAS_GRID_COMANDO): Layou
   return verticalCompactor.compact(cloneLayout(layout), cols);
 }
 
-/** Nudge por teclado (mover): clamp dentro dos limites da grade, resolve
- * colisão (`moveElement`) e fecha buracos (`fecharBuracos`) — cada tecla já é
- * um commit discreto (ver aviso em `fecharBuracos`), não um frame de um gesto
- * contínuo, então é seguro chamar aqui. Achado em verificação ao vivo (não só
- * lendo o código): um clamp "simples" sem isso deixava a seta empurrar um card
- * por cima de outro vizinho sempre que as colunas dos dois se tocassem numa
- * linha em comum (reproduzível movendo "Churn rate" uma célula pra direita),
+/** Garante layout SEM sobreposição, ao vivo, sem fechar nenhuma lacuna —
+ * mesmo algoritmo de `verticalCompactor.compact` (biblioteca), na MESMA ordem
+ * de leitura (y crescente, depois x: `sortLayoutItemsByRowCol`) e usando a
+ * MESMA função de empurrar em cascata (`resolveCompactionCollision`), só que
+ * SEM a linha de gravidade do compactador ("while (l.y>0 && sem colisão)
+ * l.y--", que é o que puxa item pra cima e fecha vão). Processa cada item
+ * contra os que já foram colocados (`colocados`) e, se colidir de verdade,
+ * empurra pra baixo em cascata — exatamente como o compactador resolveria,
+ * menos o passo que fecha lacuna.
+ *
+ * Por que não dá pra usar só `moveElement` (que a prévia ao vivo de arrasto
+ * usava antes): achado ao vivo (não só lendo o código) que ele só resolve a
+ * colisão do item ARRASTADO contra os outros — não garante que os vizinhos
+ * empurrados por ele não fiquem colidindo ENTRE SI ou com um terceiro item
+ * que nem tocou o item arrastado. Reproduzido arrastando "Valor pago" pra
+ * cima de "Subscribers": sobrava sobreposição real (Valor pago × Subscribers
+ * E Valor pago × Automation activity, simultaneamente) depois de só
+ * `moveElement`. O compactador da lib resolve isso processando TODOS os
+ * itens nesta mesma ordem — só que ele também fecha lacuna (a gravidade).
+ * Esta função copia a parte de resolver colisão, sem a parte de gravidade, e
+ * cobre tanto arrasto/nudge de mover quanto resize (os dois só precisam
+ * colocar o item candidato — x/y novos ou w/h novos — e chamar isto).
+ *
+ * DELIBERADAMENTE não fecha nenhuma lacuna: um espaço que fica livre (por um
+ * resize pra menor, por exemplo, ou por mover um card pra outro lugar)
+ * permanece vazio até o usuário mandar fechar ("Concluir edição", ver
+ * `aoCliclarBotaoEdicao`) — é exatamente o comportamento que faltava antes
+ * desta função existir (`verticalCompactor.compact`/`fecharBuracosSeguro`,
+ * chamados a cada frame, fechavam a lacuna sozinhos, brigando com o gesto do
+ * usuário: o bug reportado de "não deixa soltar menor, preenche à força"). */
+function resolverColisoesSemFecharLacuna(layout: Layout): Layout {
+  const base = cloneLayout(layout);
+  const ordenado = sortLayoutItemsByRowCol(base); // mesmos objetos de `base`, só reordenados
+  const colocados: LayoutItem[] = [];
+  for (const item of ordenado) {
+    let colisao = getFirstCollision(colocados, item);
+    while (colisao) {
+      resolveCompactionCollision(ordenado, item, colisao.y + colisao.h, 'y');
+      colisao = getFirstCollision(colocados, item);
+    }
+    colocados.push(item);
+  }
+  return base;
+}
+
+/** Nudge por teclado (mover): clamp dentro dos limites da grade e resolve
+ * colisão (`resolverColisoesSemFecharLacuna`) — cada tecla já é um commit
+ * discreto, mas NÃO fecha lacuna aqui: o resolvedor só empurra pra baixo quem
+ * realmente colide, nunca sobe item nenhum pra preencher vão, e é exatamente
+ * isso que deve acontecer durante a edição — o fechamento de lacunas fica pro
+ * "Concluir edição" (`aoCliclarBotaoEdicao`). Achado em verificação ao vivo
+ * (não só lendo o código, de antes desta função existir): um clamp "simples"
+ * sem resolver colisão nenhuma deixava a seta empurrar um card por cima de
+ * outro vizinho sempre que as colunas dos dois se tocassem numa linha em
+ * comum (reproduzível movendo "Churn rate" uma célula pra direita),
  * produzindo sobreposição visível e persistida no localStorage. */
 function moverEntrada(layout: Layout, id: string, dx: number, dy: number, cols = COLUNAS_GRID_COMANDO): Layout {
   const base = cloneLayout(layout);
   const alvo = getLayoutItem(base, id);
   if (!alvo) return layout;
-  const x = Math.min(Math.max(alvo.x + dx, 0), Math.max(0, cols - alvo.w));
-  const y = Math.max(alvo.y + dy, 0);
-  const movido = moveElement(base, alvo, x, y, true, false, 'vertical', cols);
-  return fecharBuracosSeguro(movido, cols);
+  alvo.x = Math.min(Math.max(alvo.x + dx, 0), Math.max(0, cols - alvo.w));
+  alvo.y = Math.max(alvo.y + dy, 0);
+  return resolverColisoesSemFecharLacuna(base);
 }
 
 /** `minimos` vem de `itensComando` (via `itemPorId`), não do `layout` em si —
  * o `layout` persistido só guarda `{i,x,y,w,h}` (ver `layoutSalvoValido`), o
  * tamanho mínimo legível é propriedade do CARD, igual ao caminho de
- * redimensionar por ponteiro (`aoPressionarAlcaResize`). */
+ * redimensionar por ponteiro (`aoPressionarAlcaResize`).
+ *
+ * Só empurra quem colide (`resolverColisoesSemFecharLacuna`), não fecha
+ * lacuna: igual ao nudge de mover (`moverEntrada`), encolher aqui (Shift+seta)
+ * não pode puxar nenhum outro card pra cima pra preencher o espaço liberado —
+ * isso só acontece ao "Concluir edição" (`aoCliclarBotaoEdicao`). */
 function redimensionarEntrada(
   layout: Layout,
   id: string,
@@ -247,7 +308,7 @@ function redimensionarEntrada(
   const minimoH = minimos?.minH ?? 1;
   alvo.w = Math.min(Math.max(alvo.w + dw, minimoW), Math.max(minimoW, cols - alvo.x));
   alvo.h = Math.max(alvo.h + dh, minimoH);
-  return fecharBuracosSeguro(base, cols);
+  return resolverColisoesSemFecharLacuna(base);
 }
 
 /** Valida um layout lido do localStorage: precisa ser um array com exatamente os
@@ -345,6 +406,30 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
     }
   }, [layoutPadrao]);
 
+  // Reconciliação com `layoutPadrao`: diferente dos 9 cards fixos (presentes
+  // desde o primeiro render), os widgets da IA (`glassy-dashboard.tsx`,
+  // `CommandView`) chegam DEPOIS do mount — via hidratação (`GET
+  // /api/ia/widgets`) ou confirmação de uma proposta — e o `layout` acima só
+  // nasce (no `useState` logo abaixo da declaração do componente) a partir do
+  // `layoutPadrao` do PRIMEIRO render. Sem isto, um id que chega depois nunca
+  // entra em `layout` e o item correspondente em `items` nunca aparece
+  // (`layoutPorId.get(item.id)` undefined ⇒ `return null`, mais abaixo).
+  // Mesma ideia pra remoção: um id que sai de `layoutPadrao` (widget apagado)
+  // some daqui também, pra não persistir lixo em localStorage. Preserva a
+  // posição/tamanho atual (arrastado/redimensionado ou lido do localStorage)
+  // dos ids que já existiam — só adiciona os que faltam e tira os que sobram.
+  useEffect(() => {
+    setLayout(atual => {
+      const idsAlvo = new Set(layoutPadrao.map(entrada => entrada.i));
+      const idsAtuais = new Set(atual.map(entrada => entrada.i));
+      const mesmoConjunto = idsAtuais.size === idsAlvo.size && [...idsAtuais].every(id => idsAlvo.has(id));
+      if (mesmoConjunto) return atual;
+      const mantidos = atual.filter(entrada => idsAlvo.has(entrada.i));
+      const faltando = layoutPadrao.filter(entrada => !idsAtuais.has(entrada.i));
+      return fecharBuracosSeguro(cloneLayout([...mantidos, ...faltando]));
+    });
+  }, [layoutPadrao]);
+
   // Mede a largura do container — substitui o `WidthProvider` da lib antiga.
   useEffect(() => {
     const el = containerRef.current;
@@ -416,19 +501,20 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
     }
   }
 
-  /** Recalcula a posição candidata (grid units) sob o cursor a cada
-   * `pointermove`, via `calcXY` (pixel→célula) + `moveElement` (colisão,
-   * empurrando os outros cards) + `fecharBuracos` (compacta e fecha qualquer
-   * vão entre colunas de alturas diferentes) — mesma matemática que o
-   * componente React da lib usa internamente durante um drag, só que chamada à
-   * mão. Clona o layout antes de mutar (`cloneLayout`) pra não tocar nos
-   * objetos que já estão no state do React. */
-  /** Prévia AO VIVO (cada `pointermove`): só resolve colisão direta
-   * (`moveElement`) + compactação vertical simples — NUNCA `fecharBuracos`
-   * aqui (ver o aviso no comentário dela: chamar a cada frame de um arrasto
-   * em andamento pode entrar num ciclo de realimentação). O fechamento de
-   * buracos roda uma única vez, só quando o gesto termina de verdade — ver
-   * `finalizarArrasto`. */
+  /** Prévia AO VIVO (cada `pointermove`): via `calcXY` (pixel→célula, já
+   * clampado dentro da grade) + `resolverColisoesSemFecharLacuna` (resolve
+   * TODA colisão que sobrar — não só a do item arrastado, qualquer uma —
+   * empurrando pra baixo quem colide de verdade, nunca compacta/fecha
+   * lacuna). Clona o layout antes de mutar (`cloneLayout`, dentro do
+   * resolvedor) pra não tocar nos objetos que já estão no state do React.
+   *
+   * NUNCA compacta/fecha lacuna aqui (nem a versão "simples" do
+   * `verticalCompactor.compact`, nem `fecharBuracosSeguro`) — era exatamente
+   * isso que fazia a grade "brigar" com o usuário, recompactando ao vivo a
+   * cada frame do arrasto (bug reportado: mover/redimensionar um card pra
+   * abrir espaço e outro vizinho preencher à força antes de soltar). O
+   * fechamento de lacunas passou a rodar uma única vez, só na transição de
+   * SAIR do modo de edição — ver `aoCliclarBotaoEdicao`. */
   function atualizarCandidatoArrasto(id: string, leftFixo: number, topFixo: number) {
     const containerEl = containerRef.current;
     if (!containerEl) return;
@@ -443,29 +529,28 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
       alvo.w,
       alvo.h,
     );
-    const movido = moveElement(base, alvo, x, y, true, false, 'vertical', COLUNAS_GRID_COMANDO);
-    const compactado = verticalCompactor.compact(movido, COLUNAS_GRID_COMANDO);
-    layoutRef.current = compactado;
-    setLayout(compactado);
+    alvo.x = x;
+    alvo.y = y;
+    const resolvido = resolverColisoesSemFecharLacuna(base);
+    layoutRef.current = resolvido;
+    setLayout(resolvido);
   }
 
-  /** Solta o card: primeiro fecha qualquer buraco que a prévia ao vivo não
-   * tentou fechar (ver `atualizarCandidatoArrasto`) — UMA ÚNICA VEZ, já que
-   * o gesto terminou de verdade (commit, não mais um frame de prévia) — e só
-   * então anima x/y (posição "fixed", em pixels de viewport) da posição exata
-   * do cursor até o pixel da célula final já commitada em `layout`, com a
-   * mesma mola que os outros cards usam pra deslizar — "solta e anima de
-   * volta pro lugar final" (pedido do usuário). Só depois que a animação
-   * termina é que o card volta a ser um item normal da grade
-   * (`setArrasto(null)`): nesse instante ele já está pixel-a-pixel no mesmo
-   * lugar que o layout comandaria, então a troca de `position:fixed` pra
-   * `position:absolute` é imperceptível. */
+  /** Solta o card: NÃO fecha lacuna nenhuma aqui — a prévia ao vivo
+   * (`atualizarCandidatoArrasto`) já deixou `layoutRef.current` sem
+   * sobreposição (`resolverColisoesSemFecharLacuna`, nunca compacta), e é
+   * exatamente esse estado — com a lacuna que o usuário abriu, se abriu — que
+   * deve permanecer até "Concluir edição" (`aoCliclarBotaoEdicao`). Só anima x/y (posição
+   * "fixed", em pixels de viewport) da posição exata do cursor até o pixel da
+   * célula final já commitada em `layout`, com a mesma mola que os outros
+   * cards usam pra deslizar — "solta e anima de volta pro lugar final"
+   * (pedido do usuário). Só depois que a animação termina é que o card volta
+   * a ser um item normal da grade (`setArrasto(null)`): nesse instante ele já
+   * está pixel-a-pixel no mesmo lugar que o layout comandaria, então a troca
+   * de `position:fixed` pra `position:absolute` é imperceptível. */
   function finalizarArrasto(id: string) {
     const containerEl = containerRef.current;
-    const fechado = fecharBuracosSeguro(layoutRef.current, COLUNAS_GRID_COMANDO);
-    layoutRef.current = fechado;
-    setLayout(fechado);
-    const itemFinal = getLayoutItem(fechado, id);
+    const itemFinal = getLayoutItem(layoutRef.current, id);
     if (!containerEl || !itemFinal) {
       setArrasto(null);
       return;
@@ -539,9 +624,13 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
    * a hoje): `calcWH` converte o novo tamanho em pixels pra unidades de grade,
    * clampado pelo `minW`/`minH` real do card (`itensComando`, diferente do
    * nudge por teclado — ver comentário de `moverEntrada`). A prévia ao vivo
-   * (cada `pointermove`) só compacta (`verticalCompactor.compact`) — mesmo
-   * motivo de `atualizarCandidatoArrasto`: `fecharBuracos` só no commit final
-   * (soltar o ponteiro), nunca a cada frame de um resize em andamento. */
+   * (cada `pointermove`) só empurra quem colide
+   * (`resolverColisoesSemFecharLacuna`) — NUNCA compacta (nem
+   * `verticalCompactor.compact` nem `fecharBuracosSeguro`) — era exatamente
+   * essa recompactação ao vivo que fazia a grade "preencher à força" o espaço
+   * liberado ao encolher um card (bug reportado pelo usuário). O fechamento
+   * de lacunas passou a rodar uma única vez, só na transição de SAIR do modo
+   * de edição — ver `aoCliclarBotaoEdicao` — nem mais ao soltar o ponteiro. */
   function aoPressionarAlcaResize(evento: ReactPointerEvent<HTMLSpanElement>, id: string) {
     if (!editando || arrasto || redimensionando) return;
     if (evento.button !== 0 || !evento.isPrimary) return;
@@ -566,9 +655,9 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
       const bruto = calcWH(positionParams, novaLargura, novaAltura, alvo.x, alvo.y, 'se');
       alvo.w = Math.max(bruto.w, minimos?.minW ?? 1);
       alvo.h = Math.max(bruto.h, minimos?.minH ?? 1);
-      const compactado = verticalCompactor.compact(base, COLUNAS_GRID_COMANDO);
-      layoutRef.current = compactado;
-      setLayout(compactado);
+      const resolvido = resolverColisoesSemFecharLacuna(base);
+      layoutRef.current = resolvido;
+      setLayout(resolvido);
     }
 
     function aoSoltarPonteiro() {
@@ -576,15 +665,27 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
       window.removeEventListener('pointerup', aoSoltarPonteiro);
       window.removeEventListener('pointercancel', aoSoltarPonteiro);
       setRedimensionando(null);
-      const fechado = fecharBuracosSeguro(layoutRef.current, COLUNAS_GRID_COMANDO);
-      layoutRef.current = fechado;
-      setLayout(fechado);
-      persistirLayout(fechado);
+      persistirLayout(layoutRef.current);
     }
 
     window.addEventListener('pointermove', aoMoverPonteiro);
     window.addEventListener('pointerup', aoSoltarPonteiro);
     window.addEventListener('pointercancel', aoSoltarPonteiro);
+  }
+
+  /** Clique no botão da toolbar: entrar em modo de edição não muda nada no
+   * layout. SAIR ("Concluir edição") é o ÚNICO instante em que a
+   * compactação/fechamento de lacunas roda — uma única vez, com o mesmo
+   * resultado final que antes rodava a cada gesto (`fecharBuracosSeguro`,
+   * inalterada), só que adiado pro fim da edição em vez de a cada
+   * movimento/resize ao vivo (ver os comentários de `atualizarCandidatoArrasto`,
+   * `finalizarArrasto`, `aoPressionarAlcaResize`, `moverEntrada` e
+   * `redimensionarEntrada`). */
+  function aoCliclarBotaoEdicao() {
+    if (editando) {
+      aplicarNovoLayout(fecharBuracosSeguro(layoutRef.current, COLUNAS_GRID_COMANDO));
+    }
+    setEditando(valor => !valor);
   }
 
   // Mobile: pilha simples na ordem recebida, sem grid absoluto nem drag/resize —
@@ -593,7 +694,7 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
   if (!desktop) {
     return (
       <div className="gd-grade-pilha">
-        {items.map(item => <div key={item.id} data-grade-id={item.id}>{item.node}</div>)}
+        {items.map(item => <div key={item.id} className="gd-grade-pilha-item" data-grade-id={item.id}>{item.node}</div>)}
       </div>
     );
   }
@@ -605,7 +706,7 @@ export function GradeComando({ items, layoutPadrao }: GradeComandoProps) {
           type="button"
           className={editando ? 'gd-primary' : 'gd-secondary'}
           aria-pressed={editando}
-          onClick={() => setEditando(valor => !valor)}
+          onClick={aoCliclarBotaoEdicao}
         >
           <Pencil aria-hidden="true" />
           {editando ? 'Concluir edição' : 'Editar layout'}
