@@ -20,6 +20,8 @@ import { GradeComando, type ItemGradeComando } from "@/components/ui/glassy-dash
 
 import { AssistenteIaWidgetCard } from "@/components/ui/assistente-ia-widget-card";
 
+import { AiOrb } from "@/components/ui/ai-orb";
+
 import type { WidgetIA } from "@/lib/ia-tipos";
 
 
@@ -326,16 +328,7 @@ const dashboardStyles = `
   text-align: start;
 }
 .gd-ask:hover, .gd-icon-button:hover { background: var(--gd-raised); }
-.gd-orb {
-  flex: none;
-  inline-size: 25px;
-  block-size: 25px;
-  border-radius: 50%;
-  background:
-    radial-gradient(ellipse at 32% 24%, #faf7fe 5%, #72ecf1 25%, transparent 58%),
-    radial-gradient(ellipse at 67% 54%, #e1b7f9, #815add 55%, #353467 79%);
-  box-shadow: inset 0 0 0 .75px rgb(246 245 255 / 75%), inset 0 -2px 5px #604db4, 0 0 0 3px rgb(91 70 115 / 13%), 0 2px 8px rgb(71 46 113 / 35%);
-}
+.gd-orb { flex: none; }
 .gd-prompt {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
   font-size: 12px; font-weight: 750;
@@ -2135,7 +2128,7 @@ function GlassyDashboard({
               (glassy-dashboard-demo.tsx) continua com as duas linhas de sempre. */}
           <div><strong>{workspaceName}</strong>{!institucional && <small>Workspace</small>}</div></div>
         <button type="button" className="gd-ask" aria-label={onAskIA ? (t?.ariaPerguntarIA ?? "Ask the AI assistant") : t ? t.ariaBuscarViews(workspaceName) : "Search " + workspaceName + " views"} onClick={() => (onAskIA ? onAskIA() : setModal("search"))}>
-          <span className="gd-orb" aria-hidden="true" /><span className="gd-prompt" key={view}>{textoAtual.prompt}</span><Search aria-hidden="true" className="gd-ask-search" />
+          <AiOrb size="md" decorative state="idle" className="gd-orb" /><span className="gd-prompt" key={view}>{textoAtual.prompt}</span><Search aria-hidden="true" className="gd-ask-search" />
         </button>
         <div className="gd-top-actions">
           {topBarExtra}
