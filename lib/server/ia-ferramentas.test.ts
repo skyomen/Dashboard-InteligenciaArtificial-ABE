@@ -101,10 +101,10 @@ test('executarFerramenta aceita argumentos como OBJETO já parseado (toolUse.inp
 
 test('ferramentasBedrock traduz as definições para o toolConfig.tools da Converse API', () => {
   const ferramentas = ferramentasBedrock();
-  assert.equal(ferramentas.length, 2);
+  assert.equal(ferramentas.length, 3);
 
   const nomes = ferramentas.map((ferramenta) => ferramenta.toolSpec?.name);
-  assert.deepEqual(nomes, ['recalcular_metricas', 'propor_widget']);
+  assert.deepEqual(nomes, ['consultar_carteira', 'recalcular_metricas', 'propor_widget']);
 
   for (const ferramenta of ferramentas) {
     assert.ok(ferramenta.toolSpec?.description, 'toda ferramenta precisa de descrição pro modelo decidir quando usar');
@@ -112,4 +112,35 @@ test('ferramentasBedrock traduz as definições para o toolConfig.tools da Conve
     assert.equal(esquema?.type, 'object', 'inputSchema tem que ser { json: <JSON Schema object> }');
     assert.ok(esquema?.properties);
   }
+});
+
+test('consultar_carteira pelo despachante: filtros e agrupamento vindos do modelo', () => {
+  const resultado = executarFerramenta(
+    'consultar_carteira',
+    {
+      filtros: [{ coluna: 'posição', operador: 'igual', valor: 'Em aberto' }],
+      agruparPor: [{ coluna: 'UF' }],
+      metricas: [{ operacao: 'soma', coluna: 'Valor Saldo Devedor' }],
+    },
+    CARTEIRA_COM_LINHAS,
+  );
+  assert.ok('grupos' in resultado && resultado.grupos);
+  assert.deepEqual(
+    resultado.grupos.map((g) => [g.grupo.UF, g.valores['soma(Valor Saldo Devedor)']]),
+    [
+      ['RJ', 150],
+      ['SP', 100],
+    ],
+  );
+});
+
+test('consultar_carteira devolve erro (não lança) com operador inválido ou sem linhas', () => {
+  assert.ok('erro' in executarFerramenta('consultar_carteira', { filtros: [{ coluna: 'UF', operador: 'parecido' }] }, CARTEIRA_COM_LINHAS));
+  assert.ok('erro' in executarFerramenta('consultar_carteira', {}, CARTEIRA_SO_METRICAS));
+});
+
+test('recalcularMetricas também informa títulos distintos', () => {
+  const resultado = recalcularMetricas(CARTEIRA_COM_LINHAS, { agrupamento: 'UF' });
+  assert.ok('grupos' in resultado);
+  assert.equal(resultado.grupos.find((g) => g.chave === 'SP')?.titulos, 2);
 });

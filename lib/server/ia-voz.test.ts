@@ -241,7 +241,7 @@ test('turno completo: Transcribe recebe a taxa e o áudio; Bedrock recebe o tran
     assert.deepEqual(entradaBedrock.messages, [{ role: 'user', content: [{ text: 'Qual o saldo da carteira?' }] }]);
     assert.deepEqual(
       entradaBedrock.toolConfig?.tools?.map((ferramenta) => ferramenta.toolSpec?.name),
-      ['recalcular_metricas', 'propor_widget'],
+      ['consultar_carteira', 'recalcular_metricas', 'propor_widget'],
     );
     assert.ok(entradaBedrock.system?.[0]?.text, 'o system prompt do texto tem que ir junto');
 
