@@ -2134,7 +2134,7 @@ function GlassyDashboard({
               redundante agora que o nome já é "Dashboard Grupo ABE". Demo
               (glassy-dashboard-demo.tsx) continua com as duas linhas de sempre. */}
           <div><strong>{workspaceName}</strong>{!institucional && <small>Workspace</small>}</div></div>
-        <button type="button" className="gd-ask" aria-label={t ? t.ariaBuscarViews(workspaceName) : "Search " + workspaceName + " views"} onClick={() => (onAskIA ? onAskIA() : setModal("search"))}>
+        <button type="button" className="gd-ask" aria-label={onAskIA ? (t?.ariaPerguntarIA ?? "Ask the AI assistant") : t ? t.ariaBuscarViews(workspaceName) : "Search " + workspaceName + " views"} onClick={() => (onAskIA ? onAskIA() : setModal("search"))}>
           <span className="gd-orb" aria-hidden="true" /><span className="gd-prompt" key={view}>{textoAtual.prompt}</span><Search aria-hidden="true" className="gd-ask-search" />
         </button>
         <div className="gd-top-actions">

@@ -89,7 +89,9 @@ const FORMAS_WIDGET: { tipo: TipoWidgetIA; rotulo: string; Icone: typeof SquareS
 
 // ---------------------------------------------------------------------------
 // Catálogo dos 11 estados do modo voz (DEC-0100) — a especificação é o protótipo
-// aprovado; rótulo, ajuda, preset do orb, ações e dica vêm dali, palavra por palavra.
+// aprovado; rótulo, preset do orb e ações vêm dali. Os textos de ajuda e dica foram
+// reescritos para o cliente final (o protótipo citava Transcribe, Bedrock, Polly e
+// termos internos como "barge-in", que não dizem nada a quem usa o dashboard).
 // ---------------------------------------------------------------------------
 
 type AcaoVoz = 'falar' | 'terminar' | 'parar' | 'ouvir' | 'reenviar' | 'lerSemOuvir' | 'cancelarTurno' | 'sairDaVoz';
@@ -129,7 +131,7 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
     status: 'Preparando o microfone',
     cor: 'azul',
     titulo: 'Abrindo o microfone',
-    ajuda: 'Permissão do navegador e preparo da captura. Uma vez por sessão.',
+    ajuda: 'O navegador pode pedir permissão para usar o microfone.',
     orb: 'preparo',
     acoes: [
       { rotulo: 'Preparando…', acao: null, tom: 'primario', desabilitado: true },
@@ -146,22 +148,22 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
       { rotulo: 'Parar e enviar', acao: 'terminar', tom: 'ouro' },
       { rotulo: 'Cancelar', acao: 'cancelarTurno' },
     ],
-    dica: 'O orb e o caret reagem ao SEU microfone aqui.',
+    dica: 'O círculo se mexe com a sua voz. Se ele ficar parado, confira o microfone.',
   },
   V3: {
     status: 'Transcrevendo',
     cor: 'ouro',
     titulo: 'Fechando a transcrição',
-    ajuda: 'O Transcribe ainda está consolidando as últimas palavras.',
+    ajuda: 'Estou terminando de entender o que você disse.',
     orb: 'transcrevendo',
     acoes: [{ rotulo: 'Cancelar turno', acao: 'cancelarTurno' }],
-    dica: 'O parcial em cinza ainda pode mudar.',
+    dica: 'O texto em cinza ainda pode mudar.',
   },
   V4: {
     status: 'Pensando',
     cor: 'azul',
     titulo: 'Consultando a carteira',
-    ajuda: 'Claude Haiku no Bedrock, sobre os dados já carregados em tela.',
+    ajuda: 'Estou analisando os dados carregados no dashboard.',
     orb: 'pensando',
     acoes: [{ rotulo: 'Cancelar turno', acao: 'cancelarTurno' }],
   },
@@ -169,7 +171,7 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
     status: 'Preparando a voz',
     cor: 'azul',
     titulo: 'Resposta pronta',
-    ajuda: 'Leia agora; o áudio do Polly entra em seguida.',
+    ajuda: 'Você já pode ler a resposta; o áudio começa em seguida.',
     orb: 'sintetizando',
     acoes: [
       { rotulo: 'Ler sem ouvir', acao: 'lerSemOuvir' },
@@ -180,13 +182,13 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
     status: 'Falando',
     cor: 'azul',
     titulo: 'Respondendo em voz',
-    ajuda: 'Duração conhecida: dá para marcar o progresso de verdade.',
+    ajuda: 'A barra mostra quanto falta da resposta.',
     orb: 'falando',
     acoes: [
       { rotulo: 'Parar', acao: 'parar', tom: 'primario' },
       { rotulo: 'Falar por cima', acao: 'falar', comMicrofone: true },
     ],
-    dica: 'Sem barge-in real: "Falar por cima" para o áudio e abre um turno novo.',
+    dica: '"Falar por cima" para o áudio e já começa a ouvir você.',
   },
   V7: {
     status: 'Reprodução parada',
@@ -204,20 +206,20 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
     status: 'Turno falhou',
     cor: 'erro',
     titulo: 'O turno não fechou',
-    ajuda: 'O erro nomeia a etapa, e só ela é refeita.',
+    ajuda: 'Só a etapa que deu erro é refeita.',
     orb: 'erro',
     acoes: [
       { rotulo: 'Reenviar a gravação', acao: 'reenviar', tom: 'primario' },
       { rotulo: 'Gravar de novo', acao: 'falar', comMicrofone: true },
       { rotulo: 'Escrever', acao: 'sairDaVoz' },
     ],
-    dica: 'Cada etapa falha de um jeito: microfone, Transcribe, Bedrock, Polly.',
+    dica: 'Se o erro se repetir, continue por texto.',
   },
   V9: {
     status: 'Sem conexão',
     cor: 'erro',
     titulo: 'Sem conexão',
-    ajuda: 'Não é queda de sessão: é um turno que não saiu.',
+    ajuda: 'Sua pergunta não chegou ao servidor.',
     orb: 'erro',
     acoes: [
       { rotulo: 'Tentar de novo', acao: 'reenviar', tom: 'primario' },
@@ -239,9 +241,9 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
  * estreita, o longo a partir de 640px (mesma regra do protótipo). */
 const NOMES_ETAPA: Record<EtapaTurno, { curto: string; longo: string }> = {
   captar: { curto: 'Captar', longo: 'Captar o áudio' },
-  transcrever: { curto: 'Texto', longo: 'Transcribe' },
-  pensar: { curto: 'Pensar', longo: 'Bedrock' },
-  sintetizar: { curto: 'Áudio', longo: 'Polly' },
+  transcrever: { curto: 'Texto', longo: 'Entender a fala' },
+  pensar: { curto: 'Pensar', longo: 'Analisar os dados' },
+  sintetizar: { curto: 'Áudio', longo: 'Gerar o áudio' },
   tocar: { curto: 'Tocar', longo: 'Tocar a resposta' },
 };
 
@@ -1029,7 +1031,7 @@ function PalcoVoz({
             <WifiOff aria-hidden="true" />
             <p>Sem conexão. O turno não saiu deste navegador.</p>
           </div>
-          <p className="ia-nota">A gravação fica guardada aqui até você reenviar. Nada foi cobrado em Transcribe, Bedrock ou Polly.</p>
+          <p className="ia-nota">A gravação fica guardada aqui até você reenviar.</p>
         </div>
       )}
 

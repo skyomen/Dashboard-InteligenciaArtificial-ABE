@@ -45,6 +45,8 @@ export interface Dicionario {
 
   // Busca / placeholders
   ariaBuscarViews: (workspaceName: string) => string;
+  /** Rótulo do botão de busca quando ele abre a assistente de IA (texto e voz). */
+  ariaPerguntarIA: string;
   tituloBuscarDialog: (workspaceName: string) => string;
   placeholderEncontrarView: string;
   ariaEncontrarView: string;
@@ -139,6 +141,7 @@ const pt: Dicionario = {
   periodo90: 'Últimos 90 dias',
 
   ariaBuscarViews: ws => `Pesquisar visões do ${ws}`,
+  ariaPerguntarIA: 'Perguntar à assistente de IA sobre a carteira, por texto ou voz',
   tituloBuscarDialog: ws => `Pesquisar ${ws}`,
   placeholderEncontrarView: 'Encontre uma visão ou relatório',
   ariaEncontrarView: 'Encontrar uma visão do painel',
@@ -224,6 +227,7 @@ const en: Dicionario = {
   periodo90: 'Last 90 days',
 
   ariaBuscarViews: ws => `Search ${ws} views`,
+  ariaPerguntarIA: 'Ask the AI assistant about the portfolio, by text or voice',
   tituloBuscarDialog: ws => `Search ${ws}`,
   placeholderEncontrarView: 'Find a view or report',
   ariaEncontrarView: 'Find a dashboard view',
@@ -310,6 +314,7 @@ const es: Dicionario = {
   periodo90: 'Últimos 90 días',
 
   ariaBuscarViews: ws => `Buscar vistas de ${ws}`,
+  ariaPerguntarIA: 'Preguntar a la asistente de IA sobre la cartera, por texto o voz',
   tituloBuscarDialog: ws => `Buscar ${ws}`,
   placeholderEncontrarView: 'Busca una vista o informe',
   ariaEncontrarView: 'Buscar una vista del panel',
