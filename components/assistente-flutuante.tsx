@@ -33,17 +33,7 @@ import { IaIndisponivelError, criarWidgetIA, perguntarIA } from '@/lib/ia-client
 import type { CarteiraContextoIA, PropostaWidgetIA, TipoRespostaIA, TipoWidgetIA, WidgetIA } from '@/lib/ia-tipos';
 import { derivarGrafico, derivarKpi, derivarTabela } from '@/lib/ia-widget-dados';
 import { LIMITE_TURNO_SEGUNDOS, TurnoVozIA, type EstadoTurnoVoz, type EstadoVoz, type EtapaTurno } from '@/lib/ia-voz';
-import type { PresetOrbVoz } from '@/components/ui/assistente-ia-orb-voz';
-import dynamic from 'next/dynamic';
-
-/** Import dinâmico (PROJECT-DESIGN.md §orçamento de desempenho: "o motor de
- * voz entra por import dinâmico; não carrega na rota crítica") — o orb WebGL
- * (`ogl` + shader) só existe enquanto o painel de voz está aberto; sem isto, a
- * lib inteira entraria no bundle inicial da Central de Comando pra todo mundo,
- * mesmo quem nunca usa voz. `ssr: false`: WebGL não existe no servidor. */
-const AssistenteIaOrbVoz = dynamic(() => import('@/components/ui/assistente-ia-orb-voz').then((m) => m.AssistenteIaOrbVoz), {
-  ssr: false,
-});
+import { AiOrb, type AiOrbState } from '@/components/ui/ai-orb';
 
 interface MensagemIA {
   id: string;
@@ -89,7 +79,9 @@ const FORMAS_WIDGET: { tipo: TipoWidgetIA; rotulo: string; Icone: typeof SquareS
 
 // ---------------------------------------------------------------------------
 // Catálogo dos 11 estados do modo voz (DEC-0100) — a especificação é o protótipo
-// aprovado; rótulo, ajuda, preset do orb, ações e dica vêm dali, palavra por palavra.
+// aprovado; rótulo, preset do orb e ações vêm dali. Os textos de ajuda e dica foram
+// reescritos para o cliente final (o protótipo citava Transcribe, Bedrock, Polly e
+// termos internos como "barge-in", que não dizem nada a quem usa o dashboard).
 // ---------------------------------------------------------------------------
 
 type AcaoVoz = 'falar' | 'terminar' | 'parar' | 'ouvir' | 'reenviar' | 'lerSemOuvir' | 'cancelarTurno' | 'sairDaVoz';
@@ -108,7 +100,8 @@ interface DefinicaoEstadoVoz {
   cor: 'azul' | 'ouro' | 'erro';
   titulo: string;
   ajuda: string;
-  orb: PresetOrbVoz;
+  /** Animação do orb (`components/ui/ai-orb.tsx`) neste estado. */
+  orb: AiOrbState;
   acoes: BotaoVoz[];
   dica?: string;
 }
@@ -119,7 +112,7 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
     cor: 'azul',
     titulo: 'Toque em Falar',
     ajuda: 'Eu gravo, transcrevo, penso e respondo em voz. Um turno de cada vez.',
-    orb: 'ocioso',
+    orb: 'idle',
     acoes: [
       { rotulo: 'Falar', acao: 'falar', tom: 'primario', comMicrofone: true },
       { rotulo: 'Sair da voz', acao: 'sairDaVoz' },
@@ -129,8 +122,8 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
     status: 'Preparando o microfone',
     cor: 'azul',
     titulo: 'Abrindo o microfone',
-    ajuda: 'Permissão do navegador e preparo da captura. Uma vez por sessão.',
-    orb: 'preparo',
+    ajuda: 'O navegador pode pedir permissão para usar o microfone.',
+    orb: 'tool-result',
     acoes: [
       { rotulo: 'Preparando…', acao: null, tom: 'primario', desabilitado: true },
       { rotulo: 'Cancelar', acao: 'cancelarTurno' },
@@ -141,36 +134,36 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
     cor: 'ouro',
     titulo: 'Pode falar',
     ajuda: 'Estou gravando. Paro sozinho depois de 1,2 s de silêncio.',
-    orb: 'gravando',
+    orb: 'listening',
     acoes: [
       { rotulo: 'Parar e enviar', acao: 'terminar', tom: 'ouro' },
       { rotulo: 'Cancelar', acao: 'cancelarTurno' },
     ],
-    dica: 'O orb e o caret reagem ao SEU microfone aqui.',
+    dica: 'O círculo se mexe com a sua voz. Se ele ficar parado, confira o microfone.',
   },
   V3: {
     status: 'Transcrevendo',
     cor: 'ouro',
     titulo: 'Fechando a transcrição',
-    ajuda: 'O Transcribe ainda está consolidando as últimas palavras.',
-    orb: 'transcrevendo',
+    ajuda: 'Estou terminando de entender o que você disse.',
+    orb: 'streaming',
     acoes: [{ rotulo: 'Cancelar turno', acao: 'cancelarTurno' }],
-    dica: 'O parcial em cinza ainda pode mudar.',
+    dica: 'O texto em cinza ainda pode mudar.',
   },
   V4: {
     status: 'Pensando',
     cor: 'azul',
     titulo: 'Consultando a carteira',
-    ajuda: 'Claude Haiku no Bedrock, sobre os dados já carregados em tela.',
-    orb: 'pensando',
+    ajuda: 'Estou analisando os dados carregados no dashboard.',
+    orb: 'tool-call',
     acoes: [{ rotulo: 'Cancelar turno', acao: 'cancelarTurno' }],
   },
   V5: {
     status: 'Preparando a voz',
     cor: 'azul',
     titulo: 'Resposta pronta',
-    ajuda: 'Leia agora; o áudio do Polly entra em seguida.',
-    orb: 'sintetizando',
+    ajuda: 'Você já pode ler a resposta; o áudio começa em seguida.',
+    orb: 'reasoning',
     acoes: [
       { rotulo: 'Ler sem ouvir', acao: 'lerSemOuvir' },
       { rotulo: 'Cancelar turno', acao: 'cancelarTurno' },
@@ -180,20 +173,20 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
     status: 'Falando',
     cor: 'azul',
     titulo: 'Respondendo em voz',
-    ajuda: 'Duração conhecida: dá para marcar o progresso de verdade.',
-    orb: 'falando',
+    ajuda: 'A barra mostra quanto falta da resposta.',
+    orb: 'speaking',
     acoes: [
       { rotulo: 'Parar', acao: 'parar', tom: 'primario' },
       { rotulo: 'Falar por cima', acao: 'falar', comMicrofone: true },
     ],
-    dica: 'Sem barge-in real: "Falar por cima" para o áudio e abre um turno novo.',
+    dica: '"Falar por cima" para o áudio e já começa a ouvir você.',
   },
   V7: {
     status: 'Reprodução parada',
     cor: 'azul',
     titulo: 'Áudio parado',
     ajuda: 'O texto continua aqui, inteiro.',
-    orb: 'parado',
+    orb: 'done',
     acoes: [
       { rotulo: 'Ouvir de novo', acao: 'ouvir', tom: 'primario' },
       { rotulo: 'Falar', acao: 'falar', comMicrofone: true },
@@ -204,21 +197,21 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
     status: 'Turno falhou',
     cor: 'erro',
     titulo: 'O turno não fechou',
-    ajuda: 'O erro nomeia a etapa, e só ela é refeita.',
-    orb: 'erro',
+    ajuda: 'Só a etapa que deu erro é refeita.',
+    orb: 'error',
     acoes: [
       { rotulo: 'Reenviar a gravação', acao: 'reenviar', tom: 'primario' },
       { rotulo: 'Gravar de novo', acao: 'falar', comMicrofone: true },
       { rotulo: 'Escrever', acao: 'sairDaVoz' },
     ],
-    dica: 'Cada etapa falha de um jeito: microfone, Transcribe, Bedrock, Polly.',
+    dica: 'Se o erro se repetir, continue por texto.',
   },
   V9: {
     status: 'Sem conexão',
     cor: 'erro',
     titulo: 'Sem conexão',
-    ajuda: 'Não é queda de sessão: é um turno que não saiu.',
-    orb: 'erro',
+    ajuda: 'Sua pergunta não chegou ao servidor.',
+    orb: 'error',
     acoes: [
       { rotulo: 'Tentar de novo', acao: 'reenviar', tom: 'primario' },
       { rotulo: 'Escrever', acao: 'sairDaVoz' },
@@ -229,7 +222,7 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
     cor: 'erro',
     titulo: 'Limite de voz do dia',
     ajuda: 'Os minutos de voz do dia foram usados.',
-    orb: 'parado',
+    orb: 'done',
     acoes: [{ rotulo: 'Continuar por texto', acao: 'sairDaVoz', tom: 'primario' }],
     dica: 'O limite é medido segundo a segundo e zera à meia-noite.',
   },
@@ -239,9 +232,9 @@ const ESTADOS_VOZ: Record<EstadoVoz, DefinicaoEstadoVoz> = {
  * estreita, o longo a partir de 640px (mesma regra do protótipo). */
 const NOMES_ETAPA: Record<EtapaTurno, { curto: string; longo: string }> = {
   captar: { curto: 'Captar', longo: 'Captar o áudio' },
-  transcrever: { curto: 'Texto', longo: 'Transcribe' },
-  pensar: { curto: 'Pensar', longo: 'Bedrock' },
-  sintetizar: { curto: 'Áudio', longo: 'Polly' },
+  transcrever: { curto: 'Texto', longo: 'Entender a fala' },
+  pensar: { curto: 'Pensar', longo: 'Analisar os dados' },
+  sintetizar: { curto: 'Áudio', longo: 'Gerar o áudio' },
   tocar: { curto: 'Tocar', longo: 'Tocar a resposta' },
 };
 
@@ -315,13 +308,6 @@ export const AssistenteFlutuante = memo(function AssistenteFlutuante({
   const barraFalaRef = useRef<HTMLSpanElement>(null);
   const tempoFalaRef = useRef<HTMLSpanElement>(null);
   const anelOrbRef = useRef<SVGCircleElement>(null);
-  /** Amplitude 0..1 lida a cada frame pelo loop WebGL do orb. Ref (não state) de
-   * propósito: até 30fps de atualização não pode virar 30 re-renders/s do painel
-   * — mesmo motivo do `--amp` em CSS usado pelo caret-medidor. A FONTE mudou em
-   * DEC-0100: é o microfone do OPERADOR em V2/V3 (corrigindo o defeito antigo de
-   * medir o áudio remoto justo enquanto quem falava era ele) e o áudio do Polly
-   * em V6. */
-  const amplitudeFalaRef = useRef(0);
   const modoAnteriorRef = useRef<'modal' | 'nao-modal' | null>(null);
   const trocandoModoRef = useRef(false);
   const turnoRef = useRef<TurnoVozIA | null>(null);
@@ -332,21 +318,17 @@ export const AssistenteFlutuante = memo(function AssistenteFlutuante({
   const estadoVoz: EstadoVoz = voz?.estado ?? 'V0';
   const definicaoVoz = ESTADOS_VOZ[estadoVoz];
 
-  // Fase do orbe no modo TEXTO (ocioso/pensando); no modo voz quem manda é o
-  // preset do catálogo acima.
-  const faseOrb: 'ocioso' | 'pensando' = enviando ? 'pensando' : 'ocioso';
-
-  // prefers-reduced-motion: o shader do orb de voz não sabe ler a media query
-  // sozinho (não é CSS) — lido aqui e repassado como prop pra ele renderizar
-  // um frame estático só, em vez de rodar o loop de rAF.
-  const [reduzMovimento, setReduzMovimento] = useState(false);
-  useEffect(() => {
-    const consulta = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setReduzMovimento(consulta.matches);
-    const aoMudar = (evento: MediaQueryListEvent) => setReduzMovimento(evento.matches);
-    consulta.addEventListener('change', aoMudar);
-    return () => consulta.removeEventListener('change', aoMudar);
-  }, []);
+  // Estado do orb no modo TEXTO; no modo voz quem manda é o catálogo acima.
+  const ultimaDaAssistente = [...mensagens].reverse().find((mensagem) => mensagem.autor === 'assistente');
+  const estadoOrbTexto: AiOrbState = enviando
+    ? 'thinking'
+    : ultimaDaAssistente?.tipo === 'indisponivel'
+      ? 'error'
+      : pergunta.trim() !== ''
+        ? 'listening'
+        : ultimaDaAssistente
+          ? 'done'
+          : 'idle';
 
   useEffect(() => {
     fimDoFluxoRef.current?.scrollIntoView({ block: 'nearest' });
@@ -388,8 +370,9 @@ export const AssistenteFlutuante = memo(function AssistenteFlutuante({
     const turno = new TurnoVozIA({
       aoAtualizar: (estado) => setVoz(estado),
       aoAmplitude: (amplitude) => {
-        amplitudeFalaRef.current = amplitude;
         caretRef.current?.style.setProperty('--amp', amplitude.toFixed(2));
+        // O orb do palco cresce um pouco com a voz (de quem fala, você ou a assistente).
+        dialogRef.current?.style.setProperty('--amp-orbe', amplitude.toFixed(2));
       },
       aoProgressoFala: ({ segundos, duracao, fracao }) => {
         // Varredura de leitura (`clip-path`) e barra de progresso andam no
@@ -418,8 +401,8 @@ export const AssistenteFlutuante = memo(function AssistenteFlutuante({
   const encerrarVoz = useCallback(() => {
     turnoRef.current?.encerrar();
     turnoRef.current = null;
-    amplitudeFalaRef.current = 0;
     caretRef.current?.style.setProperty('--amp', '0.5');
+    dialogRef.current?.style.setProperty('--amp-orbe', '0');
     setVoz(null);
     setVozAtiva(false);
   }, []);
@@ -664,13 +647,7 @@ export const AssistenteFlutuante = memo(function AssistenteFlutuante({
       <div className="ia-painel-interno">
         <header className="ia-topo">
           {!vozAtiva && (
-            <span className="ia-orb" data-fase={faseOrb} aria-hidden="true">
-              <i className="ia-orb-disco" />
-              <svg className="ia-orb-anel" viewBox="0 0 30 30" aria-hidden="true">
-                <circle className="ia-orb-trilho" cx="15" cy="15" r="13" />
-                <circle className="ia-orb-arco" cx="15" cy="15" r="13" />
-              </svg>
-            </span>
+            <AiOrb size="md" decorative state={estadoOrbTexto} />
           )}
           <div className="ia-topo-nome">
             <h2 id={tituloId}>Assistente da carteira</h2>
@@ -746,13 +723,7 @@ export const AssistenteFlutuante = memo(function AssistenteFlutuante({
           {enviando && !vozAtiva && (
             <div className="ia-esqueleto">
               <p className="ia-status-linha" role="status">
-                <span className="ia-orb ia-orb-mini" data-fase="pensando" aria-hidden="true">
-                  <i className="ia-orb-disco" />
-                  <svg className="ia-orb-anel" viewBox="0 0 30 30" aria-hidden="true">
-                    <circle className="ia-orb-trilho" cx="15" cy="15" r="13" />
-                    <circle className="ia-orb-arco" cx="15" cy="15" r="13" />
-                  </svg>
-                </span>
+                <AiOrb size="sm" decorative state="tool-call" />
                 Consultando a carteira carregada…
               </p>
               <div className="ia-ossos" aria-hidden="true">
@@ -767,8 +738,6 @@ export const AssistenteFlutuante = memo(function AssistenteFlutuante({
             <PalcoVoz
               voz={voz}
               definicao={definicaoVoz}
-              reduzMovimento={reduzMovimento}
-              amplitudeRef={amplitudeFalaRef}
               caretRef={caretRef}
               fraseDitaRef={fraseDitaRef}
               barraFalaRef={barraFalaRef}
@@ -870,8 +839,6 @@ export const AssistenteFlutuante = memo(function AssistenteFlutuante({
 function PalcoVoz({
   voz,
   definicao,
-  reduzMovimento,
-  amplitudeRef,
   caretRef,
   fraseDitaRef,
   barraFalaRef,
@@ -881,8 +848,6 @@ function PalcoVoz({
 }: {
   voz: EstadoTurnoVoz;
   definicao: DefinicaoEstadoVoz;
-  reduzMovimento: boolean;
-  amplitudeRef: React.MutableRefObject<number>;
   caretRef: React.RefObject<HTMLSpanElement | null>;
   fraseDitaRef: React.RefObject<HTMLSpanElement | null>;
   barraFalaRef: React.RefObject<HTMLSpanElement | null>;
@@ -898,7 +863,7 @@ function PalcoVoz({
   return (
     <div className="ia-palco">
       <span className="ia-orbe" aria-hidden="true">
-        <AssistenteIaOrbVoz className="ia-orbe-canvas" amplitudeRef={amplitudeRef} reduzMovimento={reduzMovimento} preset={definicao.orb} />
+        <AiOrb className="ia-orbe-canvas" size="xl" decorative state={definicao.orb} />
         <svg className="ia-orbe-anel" viewBox="0 0 30 30" aria-hidden="true">
           <circle className="ia-orbe-trilho" cx="15" cy="15" r="13" />
           <circle ref={anelOrbRef} className="ia-orbe-arco" cx="15" cy="15" r="13" />
@@ -1029,7 +994,7 @@ function PalcoVoz({
             <WifiOff aria-hidden="true" />
             <p>Sem conexão. O turno não saiu deste navegador.</p>
           </div>
-          <p className="ia-nota">A gravação fica guardada aqui até você reenviar. Nada foi cobrado em Transcribe, Bedrock ou Polly.</p>
+          <p className="ia-nota">A gravação fica guardada aqui até você reenviar.</p>
         </div>
       )}
 
@@ -1397,24 +1362,18 @@ const estilosAssistenteIA = `
 .ia-botao-icone svg { width: 17px; height: 17px; }
 .ia-botao-icone[aria-pressed="true"] { background: hsl(var(--primary)); border-color: transparent; color: hsl(var(--primary-foreground)); }
 
-/* ---------- orbe pequeno do modo texto: disco + anel SVG -------------------- */
-.ia-orb { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 32px; }
-.ia-orb-mini { width: 22px; height: 22px; }
-.ia-orb-disco { grid-area: 1 / 1; z-index: 1; width: 20px; height: 20px; border-radius: 50%; background: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(0 0% 100% / 45%); }
-.ia-orb-mini .ia-orb-disco { width: 14px; height: 14px; }
-.ia-orb-anel { grid-area: 1 / 1; z-index: 1; width: 100%; height: 100%; overflow: visible; }
-.ia-orb-trilho, .ia-orb-arco { fill: none; stroke-width: 2.3; stroke-linecap: round; stroke: transparent; }
-.ia-orb[data-fase="pensando"] .ia-orb-arco {
-  stroke: hsl(var(--primary)); stroke-dasharray: 20.4 61.3; transform-origin: 50% 50%;
-  animation: ia-orb-girar 1.1s linear infinite;
-}
+/* ---------- orb da IA (components/ui/ai-orb.tsx) --------------------------- */
 @keyframes ia-orb-girar { to { rotate: 360deg; } }
 
 /* ---------- palco do turno de voz ------------------------------------------ */
 .ia-palco { display: grid; justify-items: center; gap: 12px; padding-block: 4px 0; }
 .ia-orbe { position: relative; display: grid; place-items: center; width: 128px; height: 128px; flex: none; }
-.ia-orbe-canvas { grid-area: 1 / 1; width: 112px; height: 112px; pointer-events: none; }
-.ia-orbe-canvas canvas { display: block; width: 100%; height: 100%; }
+.ia-orbe-canvas {
+  grid-area: 1 / 1; pointer-events: none;
+  /* --amp-orbe (0..1) vem do medidor de volume: o orb cresce um pouco com a voz. */
+  scale: calc(1 + var(--amp-orbe, 0) * 0.08);
+  transition: scale 90ms linear;
+}
 .ia-orbe-anel { grid-area: 1 / 1; width: 100%; height: 100%; overflow: visible; rotate: -90deg; }
 .ia-orbe-trilho, .ia-orbe-arco { fill: none; stroke-width: 1.6; stroke-linecap: round; stroke: transparent; }
 .ia-dialogo[data-estado-voz="V2"] .ia-orbe-trilho,
@@ -1503,7 +1462,7 @@ const estilosAssistenteIA = `
   .ia-etapa-nome .ia-curto { display: none; }
   .ia-etapa-nome .ia-longo { display: inline; }
   .ia-orbe { width: 152px; height: 152px; }
-  .ia-orbe-canvas { width: 132px; height: 132px; }
+  .ia-orbe-canvas { scale: calc(1.18 + var(--amp-orbe, 0) * 0.08); }
 }
 
 /* ---------- fluxo da conversa ---------------------------------------------- */
@@ -1638,11 +1597,11 @@ const estilosAssistenteIA = `
 .ia-dialogo :is(button, input):focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ia-orb[data-fase="pensando"] .ia-orb-arco { animation: none; }
   .ia-dialogo[data-estado-voz="V4"] .ia-orbe-arco,
   .ia-dialogo[data-estado-voz="V5"] .ia-orbe-arco { animation: none; }
-  /* o orb WebGL (AssistenteIaOrbVoz) le a prop reduzMovimento sozinho -- ele
-     mesmo renderiza um frame estatico so, sem loop de rAF. */
+  /* o AiOrb le prefers-reduced-motion sozinho (useReducedMotion) e para a
+     animacao; aqui so tiramos o pulso com a voz. */
+  .ia-orbe-canvas { transition: none; scale: 1; }
   .ia-caret { animation: none; transition: none; scale: 1.4 1; opacity: 1; }
   /* Varredura de leitura sem deslocamento: a frase inteira recebe um realce
      estático e a barra de progresso (role=progressbar) carrega a informação de

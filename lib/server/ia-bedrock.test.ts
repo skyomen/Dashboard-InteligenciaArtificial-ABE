@@ -90,10 +90,10 @@ test('resposta simples: monta system/messages/toolConfig no shape da Converse AP
   assert.ok(entrada.system?.[0]?.text?.includes('Você é a assistente do Grupo ABE.'));
   assert.deepEqual(entrada.messages, [{ role: 'user', content: [{ text: 'Qual o saldo?' }] }]);
   // Tool-calling traduzido: toolSpec + inputSchema.json + toolChoice.auto.
-  assert.equal(entrada.toolConfig?.tools?.length, 2);
+  assert.equal(entrada.toolConfig?.tools?.length, 3);
   assert.deepEqual(
     entrada.toolConfig?.tools?.map((ferramenta) => ferramenta.toolSpec?.name),
-    ['recalcular_metricas', 'propor_widget'],
+    ['consultar_carteira', 'recalcular_metricas', 'propor_widget'],
   );
   assert.ok(entrada.toolConfig?.tools?.[0]?.toolSpec?.inputSchema?.json, 'inputSchema precisa ser { json: <JSON Schema> }');
   assert.deepEqual(entrada.toolConfig?.toolChoice, { auto: {} });

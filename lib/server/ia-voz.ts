@@ -581,7 +581,7 @@ export async function* executarTurnoVoz(
       evento: 'erro',
       etapa: 'captar',
       status: 400,
-      mensagem: `O microfone entregou áudio a ${requisicao.taxaAmostragem} Hz, fora da faixa que o Transcribe aceita (${TAXA_MINIMA}–${TAXA_MAXIMA} Hz).`,
+      mensagem: `O microfone entregou áudio a ${requisicao.taxaAmostragem} Hz, fora da faixa que o reconhecimento de fala aceita (${TAXA_MINIMA}–${TAXA_MAXIMA} Hz).`,
     };
     return;
   }
@@ -704,7 +704,7 @@ export async function* executarTurnoVoz(
   } catch {
     // A resposta EXISTE inteira — perder o áudio não pode apagar o texto. O erro
     // nomeia só a etapa `sintetizar`, e a tela fica no texto, sem reprodução.
-    const mensagem = 'A resposta saiu, mas a voz não: o Polly não respondeu.';
+    const mensagem = 'A resposta saiu, mas o áudio não. Leia a resposta na tela.';
     await registrar(transcricao, `${resposta}\n[${mensagem}]`, tipo, segundosGravados / 60);
     yield { evento: 'erro', etapa: 'sintetizar', status: 502, mensagem };
     return;

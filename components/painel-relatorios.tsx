@@ -8,12 +8,6 @@ import { calcularMetricasCarteira, type ResultadoCarteiraApi } from '@/lib/carte
 import { listarWidgetsIA, removerWidgetIA } from '@/lib/ia-cliente';
 import type { CarteiraContextoIA, WidgetIA } from '@/lib/ia-tipos';
 
-/** Mesmo cliente de teste fixo de `app/api/carteira/route.ts` (LUPO, código
- * 8427 — HARDCODED por enquanto, DEC-0088/ADR-0005). A IA (DEC-0093) só
- * responde sobre a carteira já carregada em tela; o "código do cliente" que
- * ela recebe é este mesmo valor, não uma nova fonte. */
-const CODIGO_CLIENTE_TESTE_FIXO = '8427';
-
 // Mesma lógica de `components/ui/glassy-dashboard-demo.tsx` (useWorkspaceTheme):
 // o `GlassyDashboard` gerencia seu próprio `data-theme` internamente e só recebe o
 // tema uma vez, via `initialTheme`. Sem isso ele fica sempre preso em "light", sem
@@ -101,9 +95,9 @@ export function PainelRelatorios() {
     document.documentElement.classList.toggle('dark', tema === 'dark');
   }
 
-  // Delphi é a fonte usada para o cliente de teste fixo (LUPO, 8427); `web`
-  // fica de reserva para quando o código vier de um cliente só-ABEWEB.
-  const linhasCarteira = resultadoCarteira?.delphi ?? resultadoCarteira?.web ?? [];
+  // Linhas da 749 do Delphi e da 749 do WEB já juntas pelo servidor (coluna
+  // "Origem"), só do cliente logado.
+  const linhasCarteira = resultadoCarteira?.linhas ?? [];
 
   // linhasCarteira é derivado do mesmo resultadoCarteira, não precisa entrar nas deps.
   const metricasCarteira = useMemo(
@@ -123,7 +117,9 @@ export function PainelRelatorios() {
   const contextoCarteiraIA: CarteiraContextoIA | null =
     metricasCarteira && resultadoCarteira
       ? {
-          codigoCliente: CODIGO_CLIENTE_TESTE_FIXO,
+          // Código decidido pelo servidor (cliente logado); as rotas da IA
+          // conferem de novo e recusam carteira de outro cliente.
+          codigoCliente: resultadoCarteira.codigoCliente,
           nomeCliente: resultadoCarteira.nome,
           metricas: metricasCarteira,
           linhas: linhasCarteira,

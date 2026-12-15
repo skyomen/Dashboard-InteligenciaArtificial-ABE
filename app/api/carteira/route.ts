@@ -1,25 +1,34 @@
 import { NextResponse } from 'next/server';
 import { buscarCarteiraCliente } from '@/lib/server/carteira-cliente';
+import { MENSAGEM_SEM_CLIENTE_LOGADO, obterClienteLogado } from '@/lib/server/cliente-logado';
 
 /**
- * Carregamento MANUAL (botão, DEC-0088) da carteira do cliente de teste fixo
- * LUPO — código 8427, HARDCODED por enquanto: pedido explícito do usuário
- * para este teste ("podemos até vincular um cliente específico para teste!
- * depois vincularemos isso de uma forma diferente!"). Futuramente o código
- * do cliente virá de um parâmetro (corpo da requisição, seleção na UI etc.),
- * não mais fixo aqui.
+ * Carregamento MANUAL (botão, DEC-0088) da carteira do CLIENTE LOGADO.
  *
- * 8427 só existe no Delphi (confirmado pelo usuário) — por isso só
- * `codigoDelphi` é passado; ABEWEB não é consultado para este cliente.
+ * Quem é o cliente vem só de `obterClienteLogado` (servidor), nunca do corpo da
+ * requisição: assim um cliente não consegue pedir a carteira de outro. Enquanto
+ * a integração com o sistema interno não existe, o cliente vem de
+ * `CLIENTE_TESTE_*` no `.env.local`.
+ *
+ * Roda a 749 do Delphi se o cliente tem código no Delphi, a 749 do WEB se tem
+ * código no WEB, e devolve as linhas das duas juntas (coluna "Origem").
  */
-export async function POST() {
-  const resultado = await buscarCarteiraCliente({ nome: 'LUPO', codigoDelphi: '8427' });
+export async function POST(req: Request) {
+  const cliente = await obterClienteLogado(req);
+  if (!cliente) {
+    return NextResponse.json(
+      { nome: '', codigoCliente: '', linhas: null, origens: { delphi: null, web: null }, erro: MENSAGEM_SEM_CLIENTE_LOGADO },
+      { status: 401 },
+    );
+  }
+
+  const resultado = await buscarCarteiraCliente(cliente);
 
   if (resultado.credenciaisAusentes) {
     return NextResponse.json(
       {
         ...resultado,
-        erro: `Credenciais do Delphi não configuradas. Veja o README. (${resultado.erro ?? ''})`.trim(),
+        erro: `Credenciais do banco não configuradas no .env.local. Veja o README. (${resultado.erro ?? ''})`.trim(),
       },
       { status: 503 },
     );

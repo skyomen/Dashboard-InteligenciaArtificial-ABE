@@ -177,11 +177,13 @@ export async function responderComBedrockTexto(params: ParametrosRespostaTexto):
   const mensagens: Message[] = [{ role: 'user', content: [{ text: params.mensagem }] }];
 
   let propostaWidget: PropostaWidgetIa | undefined;
+  // Montado uma vez só: o catálogo de colunas percorre todas as linhas da carteira.
+  const instrucoesSistema = construirInstrucoesSistema(params.config, params.carteira);
 
   for (let rodada = 0; rodada < MAX_RODADAS_FERRAMENTA; rodada++) {
     const resposta = await chamarConverse({
       modelId,
-      system: [{ text: construirInstrucoesSistema(params.config, params.carteira) }],
+      system: [{ text: instrucoesSistema }],
       messages: mensagens,
       toolConfig: { tools: ferramentasBedrock(), toolChoice: { auto: {} } },
       inferenceConfig: { maxTokens: MAX_TOKENS_RESPOSTA, temperature: TEMPERATURA },
