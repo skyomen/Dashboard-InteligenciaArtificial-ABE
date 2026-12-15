@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import sql from 'mssql';
+import { unirCarteiras } from '@/lib/carteira-unir';
 import { CredencialAusenteError, conectarAbeDelphi, conectarAbeWeb } from '@/lib/server/legado-db';
 
 /**
@@ -31,8 +32,7 @@ export async function buscarCarteiraDelphi(codCliente: string): Promise<Record<s
 
 /**
  * Parâmetro declarado na query: `@idCliente` (confirmado em `sql/749-ABEWEB.sql`).
- * Existe e funciona para qualquer código — não é chamada para o cliente de
- * teste fixo (8427), que só existe no Delphi.
+ * Só é chamada quando o cliente logado tem código no WEB (`ClienteLogado.codigoWeb`).
  */
 export async function buscarCarteiraAbeWeb(idCliente: string): Promise<Record<string, unknown>[]> {
   const pool = await conectarAbeWeb();
@@ -47,8 +47,12 @@ export async function buscarCarteiraAbeWeb(idCliente: string): Promise<Record<st
 
 export interface ResultadoCarteiraCliente {
   nome: string;
-  delphi: Record<string, unknown>[] | null;
-  web: Record<string, unknown>[] | null;
+  /** Código principal do cliente logado (Delphi, ou WEB se não houver Delphi). */
+  codigoCliente: string;
+  /** Linhas do Delphi e do WEB juntas, com a coluna "Origem" (ver `lib/carteira-unir.ts`). `null` se alguma consulta falhou. */
+  linhas: Record<string, unknown>[] | null;
+  /** Quantas linhas vieram de cada sistema; `null` = sistema não consultado (cliente sem código lá). */
+  origens: { delphi: number | null; web: number | null };
   /** Mensagem amigável de erro, se alguma consulta falhou (conexão ou execução). */
   erro?: string;
   /** `true` quando o erro veio de credencial/env var faltando — ajuda a rota a decidir o status HTTP. */
@@ -64,6 +68,10 @@ function mensagemErro(error: unknown): string {
  * `buscarCarteiraAbeWeb` só se `codigoWeb` vier preenchido — nunca os dois à
  * força. Nunca lança: erro de conexão/consulta vira o campo `erro`, para a
  * rota HTTP nunca quebrar com 500 genérico.
+ *
+ * Se uma das duas consultas falhar, não devolve linha nenhuma (`linhas: null`):
+ * mostrar só metade da carteira como se fosse a carteira inteira daria números
+ * errados no card e na IA sem ninguém perceber.
  */
 export async function buscarCarteiraCliente(input: {
   nome: string;
@@ -93,11 +101,14 @@ export async function buscarCarteiraCliente(input: {
     }
   }
 
+  const falhou = mensagensErro.length > 0;
+
   return {
     nome: input.nome,
-    delphi,
-    web,
-    erro: mensagensErro.length > 0 ? mensagensErro.join(' ') : undefined,
+    codigoCliente: input.codigoDelphi ?? input.codigoWeb ?? '',
+    linhas: falhou ? null : unirCarteiras(delphi, web),
+    origens: { delphi: delphi ? delphi.length : null, web: web ? web.length : null },
+    erro: falhou ? mensagensErro.join(' ') : undefined,
     credenciaisAusentes: credenciaisAusentes || undefined,
   };
 }

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { executarTurnoVoz, LIMITE_TURNO_SEGUNDOS, TAXA_AMOSTRAGEM_PADRAO } from '@/lib/server/ia-voz';
 import { validarCarteiraRequisicao } from '@/lib/ia-validacao';
+import { conferirClienteDaCarteira } from '@/lib/server/cliente-logado';
 
 /**
  * `POST /api/ia/voz/turno` — UM turno de voz inteiro, do áudio gravado até o áudio da
@@ -99,6 +100,12 @@ export async function POST(req: NextRequest) {
   const carteira = carteiraBruta === null ? null : validarCarteiraRequisicao(carteiraBruta);
   if (carteiraBruta !== null && !carteira) {
     return corpoInvalido('Corpo inválido: carteira fora do formato esperado.');
+  }
+
+  // Só responde para o cliente logado, e só sobre a carteira dele (mesma regra do texto).
+  const conferencia = await conferirClienteDaCarteira(req, carteira?.codigoCliente ?? null);
+  if (!conferencia.ok) {
+    return NextResponse.json({ erro: true, etapa: 'captar', mensagem: conferencia.mensagem }, { status: 403 });
   }
 
   const eventos = executarTurnoVoz({

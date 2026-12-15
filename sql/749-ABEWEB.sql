@@ -10,8 +10,9 @@
 -- (pedido do usuario em 2026-12-02).
 DECLARE @DataInicial VARCHAR(10) = CONVERT(VARCHAR(10), DATEADD(YEAR, -1, GETDATE()), 103); -- (2) Data Inicial: 1 ano atrás de hoje
 DECLARE @DataFinal VARCHAR(10) = CONVERT(VARCHAR(10), GETDATE(), 103); -- (3) Data Final: hoje
-DECLARE @pageNumber INT = 0; -- Informe o número da página (OFFSET)
-DECLARE @pageSize INT = 50; -- Informe a quantidade de registros por página
+-- Sem paginação: a versão anterior terminava com OFFSET/FETCH de 50 linhas, e o
+-- dashboard e a IA viam só as 50 primeiras linhas da carteira do WEB. A consulta
+-- agora devolve a carteira inteira do cliente, como a 749 do Delphi.
 
 /* Lógica Interna */
 DECLARE @idClientePrincipal INTEGER;
@@ -109,5 +110,4 @@ WHERE (C.idClientePrincipal = @idClientePrincipal)
   AND ( (P.idMotivoBaixa IS NULL) OR ( (P.idMotivoBaixa IS NOT NULL) AND (P.idMotivoBaixa NOT IN (6,8)) ) ) 
   AND (P.DataAbertura >= CONVERT(DATE, @DataInicial, 103)) 
   AND (P.DataAbertura <= CONVERT(DATE, @DataFinal, 103))
-ORDER BY 1, 3
-OFFSET @pageNumber ROWS FETCH NEXT @pageSize ROWS ONLY;
+ORDER BY 1, 3;

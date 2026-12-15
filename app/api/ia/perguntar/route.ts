@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { processarPergunta } from '@/lib/server/ia-perguntar';
 import { validarRequisicaoPerguntar } from '@/lib/ia-validacao';
+import { conferirClienteDaCarteira } from '@/lib/server/cliente-logado';
 
 /**
  * `POST /api/ia/perguntar` (DEC-0093; provedor migrado de OpenAI para Amazon
@@ -25,6 +26,12 @@ export async function POST(req: NextRequest) {
   const requisicao = validarRequisicaoPerguntar(corpo);
   if (!requisicao) {
     return NextResponse.json({ erro: 'Corpo inválido' }, { status: 400 });
+  }
+
+  // Só responde para o cliente logado, e só sobre a carteira dele.
+  const conferencia = await conferirClienteDaCarteira(req, requisicao.carteira?.codigoCliente ?? null);
+  if (!conferencia.ok) {
+    return NextResponse.json({ resposta: conferencia.mensagem, tipo: 'indisponivel' });
   }
 
   const resultado = await processarPergunta(requisicao);

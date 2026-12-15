@@ -10,16 +10,33 @@ export type LinhaCarteira = Record<string, unknown>;
 /** Shape devolvido por `POST /api/carteira` (ver `lib/server/carteira-cliente.ts#ResultadoCarteiraCliente`). */
 export interface ResultadoCarteiraApi {
   nome: string;
-  delphi: LinhaCarteira[] | null;
-  web: LinhaCarteira[] | null;
+  /** Código do cliente logado, decidido no servidor (`lib/server/cliente-logado.ts`). */
+  codigoCliente: string;
+  /** Linhas da 749 do Delphi e da 749 do WEB juntas, com a coluna "Origem". */
+  linhas: LinhaCarteira[] | null;
+  origens: { delphi: number | null; web: number | null };
   erro?: string;
+}
+
+/**
+ * Chave de um título para contagem distinta: "Nr. Título", precedido da
+ * "Origem" quando ela existe (o mesmo número pode existir no Delphi e no WEB
+ * sem ser o mesmo título). Devolve `null` se a linha não tem "Nr. Título".
+ * Usada pelo card de títulos e pelas ferramentas da IA, para os dois baterem.
+ */
+export function chaveTitulo(linha: LinhaCarteira): string | null {
+  const chaveNrTitulo = encontrarChave(linha, 'nr. tit');
+  if (!chaveNrTitulo) return null;
+  const numero = String(linha[chaveNrTitulo] ?? '').trim();
+  const origem = typeof linha.Origem === 'string' ? linha.Origem : '';
+  return origem ? `${origem}|${numero}` : numero;
 }
 
 export interface MetricasCarteira {
   totalTitulos: number;
   valorTotalSaldoDevedor: number;
   valorTotalPago: number;
-  /** Agrupado pelo campo "Posição" (só existe no Delphi). Vazio se o campo não existir em nenhuma linha. */
+  /** Agrupado pelo campo "Posição" (só existe no Delphi; linhas do WEB não entram). Vazio se o campo não existir em nenhuma linha. */
   distribuicaoPorPosicao: { posicao: string; quantidade: number; valorSaldo: number }[];
 }
 
@@ -99,8 +116,8 @@ export function calcularMetricasCarteira(linhas: LinhaCarteira[]): MetricasCarte
     const chavePago = encontrarChave(linha, 'valor pago');
     if (chavePago) valorTotalPago += paraNumeroBr(linha[chavePago]);
 
-    const chaveNrTitulo = encontrarChave(linha, 'nr. tit');
-    if (chaveNrTitulo) titulosDistintos.add(String(linha[chaveNrTitulo] ?? '').trim());
+    const titulo = chaveTitulo(linha);
+    if (titulo !== null) titulosDistintos.add(titulo);
 
     const chavePosicao = encontrarChave(linha, 'posi');
     if (chavePosicao) {

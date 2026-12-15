@@ -5,8 +5,9 @@ import { Loader2, RefreshCw } from 'lucide-react';
 import type { ResultadoCarteiraApi } from '@/lib/carteira-metricas';
 
 /**
- * Carregamento MANUAL (DEC-0088) da carteira real do cliente de teste fixo
- * (LUPO, código 8427 — só existe no Delphi). Nunca dispara sozinho: só ao
+ * Carregamento MANUAL (DEC-0088) da carteira do cliente logado (quem é o
+ * cliente o servidor decide, em `lib/server/cliente-logado.ts`; o navegador não
+ * manda código nenhum). Nunca dispara sozinho: só ao
  * clicar no botão, por causa do risco documentado na ADR-0005 (consultar o
  * SQL Server 2005 do Delphi em tempo real pode travar a operação).
  *
@@ -37,8 +38,9 @@ export function CarteiraRealPanel({
     } catch {
       onResultado({
         nome: '',
-        delphi: null,
-        web: null,
+        codigoCliente: '',
+        linhas: null,
+        origens: { delphi: null, web: null },
         erro: 'Não foi possível falar com o servidor agora. Tente novamente.',
       });
     } finally {
